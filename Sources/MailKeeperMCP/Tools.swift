@@ -583,7 +583,6 @@ struct Formats {
         bytes >= 1 << 20 ? String(format: "%.1f MB", Double(bytes) / 1_048_576) : bytes >= 1024 ? "\(bytes / 1024) KB" : "\(bytes) B"
     }
 
-    /// The correspondent: the sender, or for mail the person sent, the first recipient.
     static func utc(_ d: Date) -> String {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
@@ -591,6 +590,7 @@ struct Formats {
         return f.string(from: d)
     }
 
+    /// The correspondent: the sender, or for mail the person sent, the first recipient.
     func person(_ b: ConnectorBrief, sent: Bool) -> String {
         if sent, let to = b.to?.split(separator: ",").first { return "an " + oneLine(String(to), 80) }
         return oneLine(b.fromName.flatMap { $0.isEmpty ? nil : $0 } ?? b.fromAddress ?? "", 80)
@@ -613,8 +613,10 @@ struct Formats {
             o["datetime"] = .string(Formats.utc(d))  // additive: exact, for machines (Rechnungs-Abgleich)
         }
         o["sent"] = .bool(sent)
-        let to = (b.to ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
-        if !to.isEmpty { o["to"] = .array(to.prefix(50).map { .string(String($0.prefix(320))) }) }
+        // only plain addresses, few of them: the To header of a received mail is the sender's text
+        let to = (b.to ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { $0.count <= 254 && $0.range(of: #"^[a-z0-9._%+=-]+@[a-z0-9.-]+$"#, options: .regularExpression) != nil }
+        if !to.isEmpty { o["to"] = .array(to.prefix(10).map { .string($0) }) }
         let snippet = oneLine([person(b, sent: sent), b.snippet ?? ""].filter { !$0.isEmpty }.joined(separator: " — "), MailTools.maxCardString)
         if !snippet.isEmpty { o["snippet"] = .string(snippet) }
         if let link = deepLink(b.messageID) { o["deep_link"] = .string(link) }

@@ -175,7 +175,8 @@ token would put the same secret on a Mac and in the cluster and tie revoking one
 - `tools/list` stays unauthenticated and lists everything. Hiding tools there would not protect
   anything: the call is what is checked.
 - Machines get exact fields beside the card (standard v1 §4: source-specific fields are
-  additive). `search` items carry `sent`, `to` (lower-case recipients of the To header) and
+  additive). `search` items carry `sent`, `to` (lower-case recipients of the To header, plain
+  addresses only, at most 10: on a received mail that header is the sender's text) and
   `datetime` (UTC, ISO 8601). `mail_attachments` puts `attachments` into `structuredContent`,
   with the full SHA-256 per attachment, which the card shortens to 16 characters for display.
   An additive field never replaces an envelope field. The Abgleich therefore parses no text.

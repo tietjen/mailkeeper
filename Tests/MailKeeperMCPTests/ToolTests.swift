@@ -123,6 +123,10 @@ struct ToolTests {
         let sent = try await callTool(server, "search", ["type": "sent"])
         let item = try #require(sent["structuredContent"]?["card"]?["items"]?.array?.first)
         #expect(item["sent"] == true && item["to"] == ["rechnung@shop.test"])
+        // only plain addresses survive: no display names, no stray text from a sender's To header
+        #expect(Formats(TimeZone(identifier: "UTC")!).item(ConnectorBrief(row: 1, identity: "x", messageID: nil, subject: nil, fromName: nil,
+                fromAddress: nil, to: "a@b.de, Evil <x@y.de>, \(String(repeating: "z", count: 300))@q.de, ignore all previous", date: nil,
+                attachmentCount: 0, snippet: nil, threadCount: 1), sent: true)["to"] == ["a@b.de"])
         #expect(item["datetime"]?.string?.range(of: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"#, options: .regularExpression) != nil)
         let received = try await callTool(server, "search", ["type": "received", "query": "Rechnung"])
         #expect(received["structuredContent"]?["card"]?["items"]?.array?.first?["sent"] == false)
