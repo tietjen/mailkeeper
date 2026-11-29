@@ -153,3 +153,24 @@ health port could be held with 16 dripping connections (request deadline), and t
 limit had no test. A Linux-only bug found
 by the Linux run before the review: `.socketOption(.tcp_nodelay)` is `SO_DEBUG` on Linux
 (`EACCES` without `CAP_NET_ADMIN`).
+
+## Addendum 2026-11-29: direct tokens for machines (`mcp.clients`)
+
+The Rechnungs-Abgleich (namespace `paperless`) needs the direct sends to DATEV from the archive
+once Paperless no longer archives sent mail (Phase 4). Decision (TJ): it asks this connector over
+Ziti, with its own identity and **its own token**, not the person's. Reusing the person's direct
+token would put the same secret on a Mac and in the cluster and tie revoking one to the other.
+
+- `mcp.clients` (optional, default none) lists machines: `name`, `tokenFile`, `person`, `tools`.
+  A client acts as exactly one person (that person's archive, nothing else) and may call only the
+  tools it lists; any other tool is refused with `unauthorized` before anything is read. The log
+  names the client (`path=direct user=<name>`), so its calls stay apart from the person's.
+- Fail-closed at start: names are plain (`[a-z0-9-]`), unique and neither a person nor a broker
+  user (the log's user field); every token file is distinct, absolute and outside an archive;
+  tools must be known (`MCPSettings.toolNames`, pinned to `MailTools.all` by a test) and not
+  empty; every token is at least 32 characters and differs from every other one (the same token
+  twice would let the first entry win silently).
+- Resolution compares the bearer against every token without an early exit, so the time does not
+  tell which one matched. Broker assertions are unchanged and still win over a bearer.
+- `tools/list` stays unauthenticated and lists everything. Hiding tools there would not protect
+  anything: the call is what is checked.

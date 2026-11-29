@@ -32,6 +32,33 @@ struct MCPSettingsTests {
         #expect(MCPSettings.hostPort("[::1]:8000")! == ("::1", 8000) && MCPSettings.hostPort("mcp.mail.ziti:8727")! == ("mcp.mail.ziti", 8727))
     }
 
+    static let client = #"{"name": "rechnungs-abgleich", "tokenFile": "/run/secrets/mailkeeper-mcp/abgleich-token", "person": "jan", "tools": ["search", "mail_attachments"]}"#
+
+    static func withClients(_ clients: String) -> String {
+        config(section.replacingOccurrences(of: #""timeZone": "Europe/Berlin""#, with: #""clients": "# + clients + #", "timeZone": "Europe/Berlin""#))
+    }
+
+    @Test func clientsLoadAndTheirMistakesAreRefused() throws {
+        let c = try load(Self.withClients("[\(Self.client)]"))
+        #expect(c.mcp?.clients == [MCPSettings.Client(name: "rechnungs-abgleich", tokenFile: "/run/secrets/mailkeeper-mcp/abgleich-token",
+                                                       person: "jan", tools: ["search", "mail_attachments"])])
+        #expect(try load(Self.config(Self.section)).mcp?.clients == [])  // absent: none
+        func refused(_ clients: String, _ why: Comment) {
+            #expect(throws: (any Error).self, why) { try load(Self.withClients(clients)) }
+        }
+        func variant(_ from: String, _ to: String) -> String { "[" + Self.client.replacingOccurrences(of: from, with: to) + "]" }
+        refused(variant(#""person": "jan""#, #""person": "katja""#), "a person without an archive")
+        refused(variant(#""tools": ["search", "mail_attachments"]"#, #""tools": []"#), "no tool")
+        refused(variant(#""mail_attachments""#, #""delete_mail""#), "unknown tool")
+        refused(variant(#"/run/secrets/mailkeeper-mcp/abgleich-token"#, #"token"#), "relative token file")
+        refused(variant(#"/run/secrets/mailkeeper-mcp/abgleich-token"#, #"/run/secrets/mailkeeper-mcp/direct-token"#), "the person's token file")
+        refused(variant(#"/run/secrets/mailkeeper-mcp/abgleich-token"#, #"/data/jan/token"#), "inside an archive")
+        refused(variant(#""rechnungs-abgleich""#, #""Rechnungs Abgleich""#), "no plain name")
+        refused(variant(#""rechnungs-abgleich""#, #""jan""#), "passes for a person")
+        refused(variant(#""person": "jan""#, #""person": "jan", "admin": true"#), "unknown field")
+        refused("[\(Self.client), \(Self.client.replacingOccurrences(of: "abgleich-token", with: "other-token"))]", "the same name twice")
+    }
+
     @Test func mistakesAreRefusedBeforeAnythingRuns() {
         func refused(_ from: String, _ to: String, _ why: Comment) {
             #expect(throws: (any Error).self, why) { try load(Self.config(Self.section.replacingOccurrences(of: from, with: to))) }

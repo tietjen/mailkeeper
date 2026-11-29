@@ -53,6 +53,7 @@ func secret(_ path: String, _ what: String) -> String {
 
 if checkOnly {
     print("Konfiguration in Ordnung: \(config.people.count) Personen, \(settings.users.count) Broker-Nutzer, direkt als \(settings.directPerson)"
+          + (settings.clients.isEmpty ? "" : ", Clients \(settings.clients.map(\.name).joined(separator: ", "))")
           + (settings.ai == nil ? ", ohne KI" : ", KI \(settings.ai!.model)"))
     exit(0)
 }
@@ -69,7 +70,11 @@ let identity: IdentityResolver
 do {
     identity = try IdentityResolver(verifier: AssertionVerifier(audience: settings.audience, keys: JWKSKeySource(url: jwks)),
                                     users: settings.users, directToken: secret(settings.directTokenFile, "direct token"),
-                                    directPerson: settings.directPerson)
+                                    directPerson: settings.directPerson,
+                                    clients: settings.clients.map {
+                                        DirectClient(name: $0.name, token: secret($0.tokenFile, "token of client \($0.name)"),
+                                                     person: $0.person, tools: Set($0.tools))
+                                    })
 } catch { fail("\(error)") }
 
 var summarizer: (any ConversationSummarizer)?
@@ -105,7 +110,7 @@ signal(SIGTERM) { _ in _exit(0) }
 signal(SIGINT) { _ in _exit(0) }
 
 log("mailkeeper-mcp \(MCPServer.version): \(config.people.count) Archive, Broker-Audience \(settings.audience), "
-    + "direkt als \(settings.directPerson), \(settings.ai == nil ? "ohne KI" : "KI \(settings.ai!.model)"), lauscht auf \(settings.listen)")
+    + "direkt als \(settings.directPerson), Clients [\(settings.clients.map(\.name).joined(separator: ", "))], \(settings.ai == nil ? "ohne KI" : "KI \(settings.ai!.model)"), lauscht auf \(settings.listen)")
 
 do {
     try await withThrowingTaskGroup(of: Void.self) { group in

@@ -107,6 +107,10 @@ public struct MCPServer: Sendable {
             logged.path = principal.path.rawValue
             logged.user = principal.user
             if let run = principal.runID { logged.run = run }  // the signed value wins over the unsigned one
+            // a client may call only what it was given (ADR-0017 Nachtrag 2026-11-29)
+            if let allowed = principal.tools, !allowed.contains(name) {
+                throw Refusal("unauthorized", "this client may not use \(name)")
+            }
             guard params["arguments"].map({ $0.object != nil || $0.isNull }) ?? true else { throw Refusal("invalid", "arguments must be an object") }
             let args = try Args(params["arguments"]?.object ?? [:], allowed: Set(tool.inputSchema["properties"]?.object?.keys.map { $0 } ?? []))
             let context = ToolContext(principal: principal, archives: archives, summarizer: summarizer, timeZone: timeZone, now: now(),
