@@ -144,6 +144,7 @@ public struct MCPServer: Sendable {
         var structured: [String: JSONValue] = ["text": .string(output.text), "data_class": MailTools.dataClass,
                                                "served_from": "source", "as_of": .string(asOf()), "stale": false]
         if let card = output.card { structured["card"] = card }
+        for (key, value) in output.data where structured[key] == nil { structured[key] = value }  // never over the envelope
         return ["content": [["type": "text", "text": .string(output.text)]], "structuredContent": .object(structured), "isError": false]
     }
 

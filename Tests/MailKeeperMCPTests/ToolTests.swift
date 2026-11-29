@@ -116,6 +116,23 @@ struct ToolTests {
         #expect(try code(try await callTool(server, "fetch", ["id": "mid:<k@example.org>"])) == "not_found")
     }
 
+    @Test func machinesGetExactFieldsBesideTheCard() async throws {
+        let (_, archives) = try await twoArchives()
+        let server = try testServer(archives: archives)
+        // search: recipients, sent flag and exact time are additive item fields
+        let sent = try await callTool(server, "search", ["type": "sent"])
+        let item = try #require(sent["structuredContent"]?["card"]?["items"]?.array?.first)
+        #expect(item["sent"] == true && item["to"] == ["rechnung@shop.test"])
+        #expect(item["datetime"]?.string?.range(of: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"#, options: .regularExpression) != nil)
+        let received = try await callTool(server, "search", ["type": "received", "query": "Rechnung"])
+        #expect(received["structuredContent"]?["card"]?["items"]?.array?.first?["sent"] == false)
+        // mail_attachments: the full SHA-256 for machines, the card keeps its short form
+        let att = try await callTool(server, "mail_attachments", ["id": "mid:<a@shop.test>"])
+        let data = try #require(att["structuredContent"]?["attachments"]?.array?.first)
+        #expect(data["sha256"]?.string == sha256Hex(invoicePDF) && data["name"] == "Rechnung 4711.pdf" && data["inline"] == false)
+        #expect(att["structuredContent"]?["card"]?["rows"]?.array?.first?.array?[3].string?.count == 16)
+    }
+
     @Test func theConfiguredToolNamesAreTheServedOnes() {
         #expect(Set(MailTools.all.map(\.name)) == MCPSettings.toolNames)
     }
