@@ -20,6 +20,9 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
     /// The direct path's bearer token (one line), and whom it acts as.
     public var directTokenFile: String
     public var directPerson: String
+    /// Further direct tokens for machines (ADR-0017 Nachtrag 2026-11-29), e.g. the invoice
+    /// reconciliation: each acts as one person and may call only the tools it lists.
+    public var clients: [Client]
     /// Which day a mail belongs to for `date_from`/`date_to` (IANA name). The process must run in
     /// it (TZ), since the search language counts days in the process' zone.
     public var timeZone: String
@@ -51,13 +54,41 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         }
     }
 
+    /// A machine on the direct path: its own token, one person, a tool allowlist.
+    public struct Client: Decodable, Sendable, Equatable {
+        public var name: String
+        public var tokenFile: String
+        public var person: String
+        public var tools: [String]
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case name, tokenFile, person, tools }
+
+        public init(name: String, tokenFile: String, person: String, tools: [String]) {
+            self.name = name
+            self.tokenFile = tokenFile
+            self.person = person
+            self.tools = tools
+        }
+
+        public init(from decoder: Decoder) throws {
+            try requireKnownKeys(decoder, CodingKeys.self, in: "mcp.clients[]")
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(name: try c.decode(String.self, forKey: .name), tokenFile: try c.decode(String.self, forKey: .tokenFile),
+                      person: try c.decode(String.self, forKey: .person), tools: try c.decode([String].self, forKey: .tools))
+        }
+    }
+
+    /// The tools mailkeeper-mcp offers — a client may only list these (a test pins it to MailTools.all).
+    public static let toolNames: Set<String> = ["search", "fetch", "list_persons", "mail_thread", "mail_attachments",
+                                                "summarize_correspondence"]
+
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case listen, health, allowedHosts, audience, jwksURL, users, directTokenFile, directPerson, timeZone, ai
+        case listen, health, allowedHosts, audience, jwksURL, users, directTokenFile, directPerson, clients, timeZone, ai
     }
 
     public init(listen: String = "127.0.0.1:8000", health: String = "0.0.0.0:8080", allowedHosts: [String], audience: String,
                 jwksURL: String, users: [String: String], directTokenFile: String, directPerson: String,
-                timeZone: String, ai: AI? = nil) {
+                clients: [Client] = [], timeZone: String, ai: AI? = nil) {
         self.listen = listen
         self.health = health
         self.allowedHosts = allowedHosts
@@ -66,6 +97,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         self.users = users
         self.directTokenFile = directTokenFile
         self.directPerson = directPerson
+        self.clients = clients
         self.timeZone = timeZone
         self.ai = ai
     }
@@ -79,6 +111,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
                   users: try c.decode([String: String].self, forKey: .users),
                   directTokenFile: try c.decode(String.self, forKey: .directTokenFile),
                   directPerson: try c.decode(String.self, forKey: .directPerson),
+                  clients: try c.decodeIfPresent([Client].self, forKey: .clients) ?? [],
                   timeZone: try c.decode(String.self, forKey: .timeZone), ai: try c.decodeIfPresent(AI.self, forKey: .ai))
     }
 
@@ -125,6 +158,30 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         }
         guard people.contains(directPerson) else { throw ConfigError("mcp: directPerson \"\(directPerson)\" has no archive here") }
         guard directTokenFile.hasPrefix("/") else { throw ConfigError("mcp: directTokenFile must be an absolute path") }
+        var names = Set<String>(), tokenFiles: Set<String> = [directTokenFile]
+        for client in clients {
+            guard client.name.range(of: #"^[a-z0-9][a-z0-9-]{0,63}$"#, options: .regularExpression) != nil else {
+                throw ConfigError("mcp: client name \"\(client.name)\" must be lower case letters, digits and -")
+            }
+            // the name stands in the log's user field: it must not pass for a person or an LLDAP user
+            guard !people.contains(client.name), users[client.name] == nil else {
+                throw ConfigError("mcp: client name \(client.name) is already a person or a broker user")
+            }
+            guard names.insert(client.name).inserted else { throw ConfigError("mcp: client \(client.name) is listed twice") }
+            guard people.contains(client.person) else {
+                throw ConfigError("mcp: client \(client.name) acts as \"\(client.person)\", who has no archive here")
+            }
+            guard client.tokenFile.hasPrefix("/") else { throw ConfigError("mcp: client \(client.name): tokenFile must be an absolute path") }
+            // one file for two clients would make them one identity with two names
+            guard tokenFiles.insert(client.tokenFile).inserted else {
+                throw ConfigError("mcp: client \(client.name): tokenFile is already used by another token")
+            }
+            guard !client.tools.isEmpty else { throw ConfigError("mcp: client \(client.name) lists no tools") }
+            let unknown = Set(client.tools).subtracting(Self.toolNames)
+            guard unknown.isEmpty else {
+                throw ConfigError("mcp: client \(client.name) lists unknown tools: \(unknown.sorted().joined(separator: ", "))")
+            }
+        }
         guard TimeZone(identifier: timeZone) != nil else { throw ConfigError("mcp: unknown timeZone \"\(timeZone)\"") }
         if let ai {
             guard let url = URL(string: ai.url), ["http", "https"].contains(url.scheme ?? ""), url.host() != nil else {
@@ -138,6 +195,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
 
     /// Files that must not lie inside an archive.
     var files: [(String, String)] {
-        [("mcp.directTokenFile", directTokenFile)] + (ai?.keyFile.map { [("mcp.ai.keyFile", $0)] } ?? [])
+        [("mcp.directTokenFile", directTokenFile)] + clients.map { ("mcp.clients.\($0.name).tokenFile", $0.tokenFile) }
+            + (ai?.keyFile.map { [("mcp.ai.keyFile", $0)] } ?? [])
     }
 }

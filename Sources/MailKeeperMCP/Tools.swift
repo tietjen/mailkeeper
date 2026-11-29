@@ -28,6 +28,9 @@ public struct ToolContext: Sendable {
 public struct ToolOutput: Sendable {
     public var text: String
     public var card: JSONValue?
+    /// Source-specific fields for machines, additive beside text and card (standard v1 §4), e.g.
+    /// the full SHA-256 of each attachment, which the card shortens for display.
+    public var data: [String: JSONValue] = [:]
 }
 
 public struct Tool: Sendable {
@@ -384,7 +387,10 @@ public enum MailTools {
                 .array([r[0], r[1], f.size(Int(r[2]) ?? 0), String(r[3].prefix(16)), r[4], r[5]].map { .string(String($0.prefix(maxCardString))) })
             }),
             "truncated": .bool(rows.count > maxCardRows),
-        ])
+        ], data: ["attachments": .array(rows.map { r in
+            ["name": .string(r[0]), "mime": .string(r[1]), "size": .int(Int64(r[2]) ?? 0), "sha256": .string(r[3]),
+             "inline": .bool(r[4] == "ja"), "risky": .bool(r[5] == "ja")]
+        })])
     }
 
     // MARK: summarize_correspondence
@@ -577,6 +583,13 @@ struct Formats {
         bytes >= 1 << 20 ? String(format: "%.1f MB", Double(bytes) / 1_048_576) : bytes >= 1024 ? "\(bytes / 1024) KB" : "\(bytes) B"
     }
 
+    static func utc(_ d: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        f.timeZone = TimeZone(identifier: "UTC")
+        return f.string(from: d)
+    }
+
     /// The correspondent: the sender, or for mail the person sent, the first recipient.
     func person(_ b: ConnectorBrief, sent: Bool) -> String {
         if sent, let to = b.to?.split(separator: ",").first { return "an " + oneLine(String(to), 80) }
@@ -595,7 +608,15 @@ struct Formats {
             "id": .string(b.identity), "title": .string(oneLine(b.subject ?? "(ohne Betreff)", MailTools.maxCardString)),
             "type": "mail", "person": .string(person(b, sent: sent)), "data_class": MailTools.dataClass,
         ]
-        if let d = b.date { o["date"] = .string(day(d)) }
+        if let d = b.date {
+            o["date"] = .string(day(d))
+            o["datetime"] = .string(Formats.utc(d))  // additive: exact, for machines (Rechnungs-Abgleich)
+        }
+        o["sent"] = .bool(sent)
+        // only plain addresses, few of them: the To header of a received mail is the sender's text
+        let to = (b.to ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { $0.count <= 254 && $0.range(of: #"^[a-z0-9._%+=-]+@[a-z0-9.-]+$"#, options: .regularExpression) != nil }
+        if !to.isEmpty { o["to"] = .array(to.prefix(10).map { .string($0) }) }
         let snippet = oneLine([person(b, sent: sent), b.snippet ?? ""].filter { !$0.isEmpty }.joined(separator: " — "), MailTools.maxCardString)
         if !snippet.isEmpty { o["snippet"] = .string(snippet) }
         if let link = deepLink(b.messageID) { o["deep_link"] = .string(link) }

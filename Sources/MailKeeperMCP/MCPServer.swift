@@ -107,6 +107,10 @@ public struct MCPServer: Sendable {
             logged.path = principal.path.rawValue
             logged.user = principal.user
             if let run = principal.runID { logged.run = run }  // the signed value wins over the unsigned one
+            // a client may call only what it was given (ADR-0017 Nachtrag 2026-11-29)
+            if let allowed = principal.tools, !allowed.contains(name) {
+                throw Refusal("unauthorized", "this client may not use \(name)")
+            }
             guard params["arguments"].map({ $0.object != nil || $0.isNull }) ?? true else { throw Refusal("invalid", "arguments must be an object") }
             let args = try Args(params["arguments"]?.object ?? [:], allowed: Set(tool.inputSchema["properties"]?.object?.keys.map { $0 } ?? []))
             let context = ToolContext(principal: principal, archives: archives, summarizer: summarizer, timeZone: timeZone, now: now(),
@@ -140,6 +144,7 @@ public struct MCPServer: Sendable {
         var structured: [String: JSONValue] = ["text": .string(output.text), "data_class": MailTools.dataClass,
                                                "served_from": "source", "as_of": .string(asOf()), "stale": false]
         if let card = output.card { structured["card"] = card }
+        for (key, value) in output.data where structured[key] == nil { structured[key] = value }  // never over the envelope
         return ["content": [["type": "text", "text": .string(output.text)]], "structuredContent": .object(structured), "isError": false]
     }
 

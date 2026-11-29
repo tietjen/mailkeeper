@@ -103,9 +103,10 @@ let directToken = String(repeating: "t", count: 40)
 
 func testServer(archives: [String: URL], summarizer: (any ConversationSummarizer)? = FakeSummarizer(), signer: TestSigner = TestSigner(),
                 lines: LockedLines = LockedLines(), now: @escaping @Sendable () -> Date = Date.init,
-                summaryDeadline: Duration = .seconds(180)) throws -> MCPServer {
+                summaryDeadline: Duration = .seconds(180), clients: [DirectClient] = []) throws -> MCPServer {
     let identity = try IdentityResolver(verifier: AssertionVerifier(audience: "mail", keys: signer.keys, now: now),
-                                        users: ["jan": "jan", "katja": "katja"], directToken: directToken, directPerson: "jan")
+                                        users: ["jan": "jan", "katja": "katja"], directToken: directToken, directPerson: "jan",
+                                        clients: clients)
     return MCPServer(identity: identity, archives: ArchiveAccess(archives: archives), summarizer: summarizer,
                      timeZone: TimeZone(identifier: "Europe/Berlin")!, allowedHosts: ["mcp.mail.ziti:8727"], log: { lines.append($0) }, now: now,
                      summaryDeadline: summaryDeadline)

@@ -150,6 +150,29 @@ struct IdentityTests {
         await #expect(throws: Refusal.self) { try await r.resolve(assertion: ["kid": "x"], authorization: "Bearer \(directToken)") }
     }
 
+    @Test func clientTokensActAsTheirPersonWithTheirTools() async throws {
+        let v = AssertionVerifier(audience: "mail", keys: StaticKeys(set: [:]))
+        let token = String(repeating: "c", count: 40)
+        let r = try IdentityResolver(verifier: v, users: [:], directToken: directToken, directPerson: "jan",
+                                     clients: [DirectClient(name: "abgleich", token: token, person: "jan", tools: ["search"])])
+        #expect(try await r.resolve(assertion: nil, authorization: "Bearer \(token)")
+                == Principal(path: .direct, user: "abgleich", person: "jan", runID: nil, tools: ["search"]))
+        #expect(try await r.resolve(assertion: nil, authorization: "Bearer \(directToken)").tools == nil)
+        // the same token twice, a short one, or no tool at all: refused at start
+        #expect(throws: Refusal.self) {
+            try IdentityResolver(verifier: v, users: [:], directToken: directToken, directPerson: "jan",
+                                 clients: [DirectClient(name: "x", token: directToken, person: "jan", tools: ["search"])])
+        }
+        #expect(throws: Refusal.self) {
+            try IdentityResolver(verifier: v, users: [:], directToken: directToken, directPerson: "jan",
+                                 clients: [DirectClient(name: "x", token: "short", person: "jan", tools: ["search"])])
+        }
+        #expect(throws: Refusal.self) {
+            try IdentityResolver(verifier: v, users: [:], directToken: directToken, directPerson: "jan",
+                                 clients: [DirectClient(name: "x", token: token, person: "jan", tools: [])])
+        }
+    }
+
     @Test func anEmptyOrShortTokenIsRefusedAtStart() {
         let v = AssertionVerifier(audience: "mail", keys: StaticKeys(set: [:]))
         for bad in ["", "short", String(repeating: "x", count: 31), String(repeating: "x", count: 20) + " " + String(repeating: "y", count: 20)] {
