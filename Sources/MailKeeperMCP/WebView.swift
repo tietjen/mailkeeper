@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 import MailKeeperKit
 
 /// The web view of one mail (ADR-0018): the clickable target of links from Paperless and
@@ -10,6 +15,11 @@ import MailKeeperKit
 /// sandboxed frame (no scripts, no forms, no same origin) under a CSP that loads nothing from
 /// the network — inline images (`cid:`) are embedded from the mail itself, as in the app's
 /// locked-down web view (ADR-0003). Attachments are only offered as downloads.
+///
+/// Loopback is shared by every container of the pod, so the header alone is not enough: the
+/// proxy also sends a secret (`Authorization: Basic …:<secret>`, oauth2-proxy
+/// `--pass-basic-auth` with `--basic-auth-password`), compared in constant time before anything
+/// else is read.
 public struct MailWebView: Sendable {
     /// Embedded `cid:` images: each at most this large, all together at most `maxInlineTotal`.
     static let maxInlineImage = 2 << 20
@@ -17,6 +27,8 @@ public struct MailWebView: Sendable {
     /// Larger HTML bodies are shown as text (a frame of many megabytes helps nobody).
     static let maxHTMLBytes = 4 << 20
     static let maxIdentity = 1_000
+    /// base64url of `maxIdentity` bytes, rounded up.
+    static let maxSegment = 1_400
     /// The parser caps the text at 1 MiB (MIMEParser.maxTextBytes); at the cap it says so.
     static let textCap = 1 << 20
 
@@ -26,12 +38,18 @@ public struct MailWebView: Sendable {
     let userHeader: String
     let timeZone: TimeZone
     let log: @Sendable (String) -> Void
+    let proxySecretDigest: [UInt8]
 
     /// `users`: LLDAP name → person (the mcp section's map). `host`: the public name, without a
     /// port (`mail.dev.paranoidsecurity.de`). `userHeader`: where the proxy puts the LLDAP name.
+    /// `proxySecret`: what the proxy sends as the Basic password (at least 32 characters).
     public init(archives: ArchiveAccess, users: [String: String], host: String,
-                userHeader: String = "X-Forwarded-Preferred-Username", timeZone: TimeZone,
-                log: @escaping @Sendable (String) -> Void) {
+                userHeader: String = "X-Forwarded-Preferred-Username", proxySecret: String, timeZone: TimeZone,
+                log: @escaping @Sendable (String) -> Void) throws {
+        guard proxySecret.count >= 32, !proxySecret.contains(where: { $0.isWhitespace || $0 == ":" }) else {
+            throw Refusal("misconfigured", "the proxy secret must be at least 32 characters, without spaces or colons")
+        }
+        self.proxySecretDigest = Array(SHA256.hash(data: Data(proxySecret.utf8)))
         self.archives = archives
         self.users = users
         self.host = host.lowercased()
@@ -40,10 +58,30 @@ public struct MailWebView: Sendable {
         self.log = log
     }
 
-    /// The path of a mail's view: `/m/<identity>`, every character outside the unreserved set
-    /// percent-encoded (an identity is `mid:<…@…>`, `h:<hex>` or `sha:<hex>`).
+    /// The path of a mail's view: `/m/<base64url of the identity>`. Not percent-encoding:
+    /// Message-IDs carry `/`, `%`, `+`, `;`, and proxies and routers treat encoded slashes and
+    /// dots differently (decode, clean, refuse). base64url has none of them — the link written
+    /// into Paperless must survive every hop unchanged.
     public static func path(for identity: String) -> String {
-        "/m/" + encode(identity)
+        "/m/" + base64url(Data(identity.utf8))
+    }
+
+    static func base64url(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// The identity in a path segment, or nil. Only the canonical encoding is accepted (no padding,
+    /// no stray bits), so one mail has exactly one address.
+    static func identity(fromSegment segment: String) -> String? {
+        guard !segment.isEmpty, segment.count <= maxSegment,
+              segment.unicodeScalars.allSatisfy({ ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" })
+        else { return nil }
+        var b64 = segment.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64), base64url(data) == segment,
+              let identity = String(data: data, encoding: .utf8), !identity.isEmpty, identity.utf8.count <= maxIdentity else { return nil }
+        return identity
     }
 
     /// The full link, as written into Paperless and the connector's `deep_link`.
@@ -80,6 +118,11 @@ public struct MailWebView: Sendable {
             r.headers.append(("Allow", "GET"))
             return r
         }
+        // the proxy, not a neighbour on the pod's loopback: before any header is believed
+        guard proxyAuthorized(request.header("authorization")) else {
+            entry.result = "proxy_secret"
+            return page(401, title: "Nicht angemeldet", message: "Die Anmeldung fehlt.")
+        }
         // The proxy always sets the header; without it (or with a name we do not know) nobody is let in.
         guard let user = request.header(userHeader), user.range(of: #"^[A-Za-z0-9._-]{1,64}$"#, options: .regularExpression) != nil else {
             entry.result = "missing_user"
@@ -97,15 +140,14 @@ public struct MailWebView: Sendable {
             entry.result = "ok"
             return home(user: user)
         }
-        guard parts.count >= 3, parts[0] == "", parts[1] == "m",
-              let identity = parts[2].removingPercentEncoding, !identity.isEmpty, identity.count <= Self.maxIdentity else {
+        guard parts.count >= 3, parts[0] == "", parts[1] == "m", let identity = Self.identity(fromSegment: parts[2]) else {
             entry.result = "not_found"
             return notFound()
         }
         do {
             if parts.count == 3 {
                 entry.action = "view"
-                let r = try await view(person: person, identity: identity, asText: query.contains("ansicht=text"))
+                let r = try await view(person: person, identity: identity, asText: query.split(separator: "&").contains("ansicht=text"))
                 entry.result = r.status == 200 ? "ok" : "not_found"
                 return r
             }
@@ -126,6 +168,19 @@ public struct MailWebView: Sendable {
             entry.cause = cause(error)
             return page(500, title: "Fehler", message: "Die Mail konnte nicht angezeigt werden.")
         }
+    }
+
+    /// `Basic base64(<user>:<secret>)`; only the secret counts (the user part is the proxy's).
+    func proxyAuthorized(_ authorization: String?) -> Bool {
+        guard let authorization, authorization.count < 4_096 else { return false }
+        let parts = authorization.split(separator: " ", maxSplits: 1)
+        guard parts.count == 2, parts[0].lowercased() == "basic",
+              let decoded = Data(base64Encoded: String(parts[1]).trimmingCharacters(in: .whitespaces)),
+              let colon = decoded.firstIndex(of: UInt8(ascii: ":")) else { return false }
+        let got = Array(SHA256.hash(data: decoded[decoded.index(after: colon)...]))
+        var diff: UInt8 = 0
+        for (a, b) in zip(got, proxySecretDigest) { diff |= a ^ b }
+        return diff == 0
     }
 
     static func stripPort(_ host: String) -> String {
@@ -171,24 +226,27 @@ public struct MailWebView: Sendable {
         html += "</dl></header>"
 
         let base = Self.path(for: identity)
-        let listed = p.attachments.enumerated().filter { !$0.element.isInline }
+        let usable = p.html.flatMap { $0.utf8.count <= Self.maxHTMLBytes ? $0 : nil }
+        let framed = (asText ? nil : usable).map { Self.frameDocument($0, message: p) }
+        // everything that is not visible in the frame is listed — an inline image too large, of
+        // another type, or in the text view would otherwise vanish
+        let listed = p.attachments.enumerated().filter { !(framed?.embedded.contains($0.offset) ?? false) }
         if !listed.isEmpty {
             html += "<section class=\"att\"><h2>Anhänge</h2><ul>"
             for (i, a) in listed {
                 let name = AttachmentSafety.sanitizedFilename(a.filename, mimeType: a.mimeType)
                 let risky = AttachmentSafety.isRisky(filename: name, mimeType: a.mimeType)
-                html += "<li><a href=\"\(base)/a/\(i)\" download>\(Self.escape(name))</a> <span>\(Self.escape(f.size(a.size))) · \(Self.escape(a.mimeType))</span>"
+                html += "<li><a href=\"\(base)/a/\(i)\" download>\(Self.escape(name))</a> <span>\(Self.escape(f.size(a.size))) · \(Self.escape(a.mimeType))"
+                    + (a.isInline ? " · Bild aus dem Text" : "") + "</span>"
                 if risky { html += " <strong class=\"warn\">Vorsicht: aktiver Inhalt — nur öffnen, wenn du die Mail erwartet hast</strong>" }
                 html += "</li>"
             }
             html += "</ul></section>"
         }
 
-        let usable = p.html.flatMap { $0.utf8.count <= Self.maxHTMLBytes ? $0 : nil }
-        if let body = usable, !asText {
+        if let framed {
             html += "<nav><a href=\"\(base)?ansicht=text\">Als Text anzeigen</a> · Bilder und Inhalte aus dem Netz sind gesperrt.</nav>"
-            let frame = Self.frameDocument(body, message: p)
-            html += "<iframe title=\"Inhalt der Mail\" sandbox=\"allow-popups allow-popups-to-escape-sandbox\" referrerpolicy=\"no-referrer\" srcdoc=\"\(Self.escape(frame))\"></iframe>"
+            html += "<iframe title=\"Inhalt der Mail\" sandbox=\"allow-popups allow-popups-to-escape-sandbox\" referrerpolicy=\"no-referrer\" srcdoc=\"\(Self.escape(framed.document))\"></iframe>"
         } else {
             if p.html != nil, usable != nil { html += "<nav><a href=\"\(base)\">Mit Formatierung anzeigen</a></nav>" }
             if p.html != nil, usable == nil { html += "<nav>Die Formatierung ist zu groß zum Anzeigen; hier steht der Text.</nav>" }
@@ -198,26 +256,62 @@ public struct MailWebView: Sendable {
         return document(200, title: subject, body: html)
     }
 
+    struct Framed {
+        var document: String
+        /// Indices of the attachments shown inside the frame.
+        var embedded: Set<Int>
+    }
+
+    static let embeddable: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]  // never SVG
+
     /// The mail's HTML as the frame's own document: no referrer, links in a new tab, inline
-    /// images from the mail as `data:` URLs (raster images only, bounded), nothing else.
-    static func frameDocument(_ html: String, message: ParsedMessage) -> String {
-        var body = html
-        var budget = maxInlineTotal
-        for a in message.attachments {
-            guard var cid = a.contentID?.trimmingCharacters(in: .whitespaces), !cid.isEmpty else { continue }
-            if cid.hasPrefix("<"), cid.hasSuffix(">") { cid = String(cid.dropFirst().dropLast()) }
-            let mime = a.mimeType.lowercased()
-            guard ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mime),
-                  body.range(of: "cid:" + cid, options: .caseInsensitive) != nil,
-                  let data = message.data(of: a), data.count <= maxInlineImage, data.count <= budget else { continue }
-            budget -= data.count
-            body = body.replacingOccurrences(of: "cid:" + cid, with: "data:\(mime);base64,\(data.base64EncodedString())",
-                                             options: .caseInsensitive)
+    /// images from the mail as `data:` URLs, nothing else. One pass over the HTML: each `cid:`
+    /// reference is read up to its delimiter and matched exactly; the budget counts the bytes put
+    /// INTO the document, so a reference repeated a million times cannot multiply an image.
+    static func frameDocument(_ html: String, message: ParsedMessage) -> Framed {
+        var byCID: [String: Int] = [:]
+        for (i, a) in message.attachments.enumerated() where embeddable.contains(a.mimeType.lowercased()) {
+            guard var cid = a.contentID?.trimmingCharacters(in: .whitespaces) else { continue }
+            if cid.hasPrefix("<"), cid.hasSuffix(">") { cid = String(cid.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces) }
+            guard !cid.isEmpty else { continue }
+            if byCID[cid.lowercased()] == nil { byCID[cid.lowercased()] = i }
         }
+        var out = ""
+        out.reserveCapacity(html.utf8.count)
+        var budget = maxInlineTotal
+        var uris: [Int: String] = [:]
+        var embedded = Set<Int>()
+        let delimiters = Set("\"'()<>\\ \t\r\n;,".unicodeScalars)
+        var cursor = html.startIndex
+        while let hit = html.range(of: "cid:", options: .caseInsensitive, range: cursor..<html.endIndex) {
+            out += html[cursor..<hit.lowerBound]
+            var end = hit.upperBound
+            while end < html.endIndex, !delimiters.contains(html.unicodeScalars[end]) { end = html.unicodeScalars.index(after: end) }
+            let raw = html[hit.upperBound..<end]
+            cursor = end
+            let key = (String(raw).removingPercentEncoding ?? String(raw)).lowercased()  // RFC 2392: cid URLs are %-encoded
+            guard !key.isEmpty, let index = byCID[key] else {
+                out += html[hit.lowerBound..<end]  // left as it is: the CSP blocks it
+                continue
+            }
+            let a = message.attachments[index]
+            let estimate = (a.size + 2) / 3 * 4 + 32
+            if uris[index] == nil, a.size <= maxInlineImage, estimate <= budget, let data = message.data(of: a), data.count <= maxInlineImage {
+                uris[index] = "data:\(a.mimeType.lowercased());base64,\(data.base64EncodedString())"
+            }
+            if let uri = uris[index], uri.utf8.count <= budget {
+                out += uri
+                budget -= uri.utf8.count
+                embedded.insert(index)
+            } else {
+                out += html[hit.lowerBound..<end]
+            }
+        }
+        out += html[cursor..<html.endIndex]
         let head = "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">"
             + "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><base target=\"_blank\">"
             + "<style>body{font:15px/1.45 system-ui,sans-serif;margin:12px;word-wrap:break-word;color:#111;background:#fff}img{max-width:100%;height:auto}</style>"
-        return head + body
+        return Framed(document: head + out, embedded: embedded)
     }
 
     func attachment(person: String, identity: String, index: Int) async throws -> HTTPResponse {
@@ -225,7 +319,7 @@ public struct MailWebView: Sendable {
         let a = mail.parsed.attachments[index]
         guard let data = mail.parsed.data(of: a) else { return notFound() }
         let name = AttachmentSafety.sanitizedFilename(a.filename, mimeType: a.mimeType)
-        let ascii = String(name.unicodeScalars.map { $0.isASCII && $0.value >= 0x20 && !"\"\\;".unicodeScalars.contains($0) ? Character($0) : "_" })
+        let ascii = String(name.unicodeScalars.map { $0.isASCII && $0.value >= 0x20 && $0.value < 0x7F && !"\"\\;".unicodeScalars.contains($0) ? Character($0) : "_" })
         // always a download, never rendered: the type is not believed, the browser must not sniff
         return HTTPResponse(status: 200, headers: [
             ("Content-Type", "application/octet-stream"),
@@ -265,6 +359,7 @@ public struct MailWebView: Sendable {
             ("Content-Security-Policy", Self.csp),
             ("X-Content-Type-Options", "nosniff"),
             ("X-Frame-Options", "DENY"),
+            ("X-DNS-Prefetch-Control", "off"),
             ("Referrer-Policy", "no-referrer"),
             ("Cross-Origin-Opener-Policy", "same-origin"),
             ("Cross-Origin-Resource-Policy", "same-origin"),

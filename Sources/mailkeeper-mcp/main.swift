@@ -90,10 +90,13 @@ if let ai = settings.ai, let url = URL(string: ai.url) {
 let archives = ArchiveAccess(archives: Dictionary(uniqueKeysWithValues: config.people.map { ($0.id, URL(fileURLWithPath: $0.archive)) }))
 let server = MCPServer(identity: identity, archives: archives, summarizer: summarizer, timeZone: zone,
                        allowedHosts: settings.allowedHosts, log: log, webHost: settings.web?.host)
-let webView = settings.web.map {
-    MailWebView(archives: archives, users: settings.users, host: $0.host, userHeader: $0.userHeader, timeZone: zone, log: log)
+var webView: MailWebView?
+if let web = settings.web {
+    do {
+        webView = try MailWebView(archives: archives, users: settings.users, host: web.host, userHeader: web.userHeader,
+                                  proxySecret: secret(web.proxySecretFile, "proxy secret of the web view"), timeZone: zone, log: log)
+    } catch { fail("mcp.web: \(error)") }
 }
-guard settings.web.map({ MCPSettings.hostPort($0.listen) != nil }) ?? true else { fail("mcp.web: unreadable listen address") }
 
 /// `/healthz`: the MCP listener is bound and every archive opens; cached for 10 s.
 actor Health {
@@ -135,8 +138,9 @@ do {
         }
         if let webView, let web = settings.web, let address = MCPSettings.hostPort(web.listen) {
             group.addTask {
-                // behind the proxy sidecar only (loopback): GET without a body, short deadlines
-                try await HTTPServer.run(host: address.host, port: address.port, maxBody: 0, idle: .seconds(60), maxConnections: 64,
+                // behind the proxy sidecar only (loopback): GET without a body, short deadlines; few at a
+                // time — a download holds the mail, its parse and the attachment in memory at once
+                try await HTTPServer.run(host: address.host, port: address.port, maxBody: 0, idle: .seconds(60), maxConnections: 8,
                                          requestTimeout: .seconds(30)) { request in
                     await webView.handle(request)
                 }

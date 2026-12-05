@@ -27,6 +27,39 @@ func htmlMail() -> Data {
     return Data(s.utf8)
 }
 
+/// An HTML mail with related parts (cid, type, bytes, inline?) and named attachments.
+func relatedMail(id: String, html: String, related: [(cid: String, type: String, data: Data)] = [],
+                 files: [(name: String, type: String, data: Data)] = []) -> Data {
+    var s = "From: a@b.test\r\nTo: jan@example.org\r\nSubject: Test\r\nDate: Sat, 07 Nov 2026 10:00:00 +0100\r\n"
+    s += "Message-ID: \(id)\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n"
+    s += "--m\r\nContent-Type: multipart/related; boundary=\"r\"\r\n\r\n"
+    s += "--r\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    s += Data(html.utf8).base64EncodedString(options: .lineLength76Characters) + "\r\n"
+    for r in related {
+        s += "--r\r\nContent-Type: \(r.type)\r\nContent-ID: <\(r.cid)>\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        s += r.data.base64EncodedString(options: .lineLength76Characters) + "\r\n"
+    }
+    s += "--r--\r\n"
+    for f in files {
+        s += "--m\r\nContent-Type: \(f.type)\r\nContent-Transfer-Encoding: base64\r\n"
+        s += "Content-Disposition: attachment; filename*=UTF-8''\(f.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)\r\n\r\n"
+        s += f.data.base64EncodedString(options: .lineLength76Characters) + "\r\n"
+    }
+    return Data((s + "--m--\r\n").utf8)
+}
+
+func archive(with mails: [Data]) async throws -> [String: URL] {
+    let root = tempDir()
+    let jan = try ArchiveLayout.open(at: root.appending(path: "jan"), create: true)
+    for m in mails { _ = try await ArchiveWriter(layout: jan).ingest(m, at: LocationInfo(account: "parasec", mailbox: "INBOX")) }
+    return ["jan": root.appending(path: "jan")]
+}
+
+func frame(_ page: String) -> String? {
+    guard let start = page.range(of: "srcdoc=\""), let end = page[start.upperBound...].range(of: "\"></iframe>") else { return nil }
+    return String(page[start.upperBound..<end.lowerBound])
+}
+
 func webArchives() async throws -> [String: URL] {
     let (root, archives) = try await twoArchives()
     let jan = try ArchiveLayout.open(at: root.appending(path: "jan"), create: false)
@@ -34,14 +67,19 @@ func webArchives() async throws -> [String: URL] {
     return archives
 }
 
-func webView(_ archives: [String: URL], lines: LockedLines = LockedLines()) -> MailWebView {
-    MailWebView(archives: ArchiveAccess(archives: archives), users: ["jan": "jan", "katja": "katja"], host: webHost,
-                timeZone: TimeZone(identifier: "Europe/Berlin")!, log: { lines.append($0) })
+let proxySecret = String(repeating: "p", count: 32)
+let proxyAuth = "Basic " + Data("jan@example.org:\(proxySecret)".utf8).base64EncodedString()
+
+func webView(_ archives: [String: URL], lines: LockedLines = LockedLines()) throws -> MailWebView {
+    try MailWebView(archives: ArchiveAccess(archives: archives), users: ["jan": "jan", "katja": "katja"], host: webHost,
+                    proxySecret: proxySecret, timeZone: TimeZone(identifier: "Europe/Berlin")!, log: { lines.append($0) })
 }
 
-func get(_ view: MailWebView, _ path: String, user: String? = "jan", host: String = webHost, method: String = "GET") async -> HTTPResponse {
+func get(_ view: MailWebView, _ path: String, user: String? = "jan", host: String = webHost, method: String = "GET",
+         authorization: String? = proxyAuth) async -> HTTPResponse {
     var headers = ["host": host]
     if let user { headers["x-forwarded-preferred-username"] = user }
+    if let authorization { headers["authorization"] = authorization }
     return await view.handle(HTTPRequest(method: method, path: path, headers: headers, body: Data()))
 }
 
@@ -55,15 +93,23 @@ struct WebViewTests {
     let invoice = MailWebView.path(for: "mid:<a@shop.test>")
     let htmlOne = MailWebView.path(for: "mid:<h@shop.test>")
 
-    @Test func pathsEncodeEverythingOutsideTheUnreservedSet() {
-        #expect(MailWebView.path(for: "mid:<a@shop.test>") == "/m/mid%3A%3Ca%40shop.test%3E")
-        #expect(MailWebView.link(host: webHost, identity: "h:ab12") == "https://mail.dev.paranoidsecurity.de/m/h%3Aab12")
-        #expect(MailWebView.path(for: "mid:<a/../b?c#d>").contains("/") == false || MailWebView.path(for: "mid:<a/../b?c#d>").hasPrefix("/m/"))
-        #expect(!MailWebView.encode("a/../b?c#d %").contains(where: { "/?# ".contains($0) }))
+    @Test func pathsAreBase64URLAndRoundTrip() {
+        #expect(MailWebView.path(for: "mid:<a@shop.test>") == "/m/bWlkOjxhQHNob3AudGVzdD4")
+        #expect(MailWebView.link(host: webHost, identity: "h:ab12") == "https://mail.dev.paranoidsecurity.de/m/aDphYjEy")
+        // what proxies mangle (slash, percent, plus, semicolon, dots) never appears in the segment
+        let nasty = "mid:<a/b+c%2Fd;e?f#g/../x@ü.test>"
+        let segment = String(MailWebView.path(for: nasty).dropFirst(3))
+        #expect(segment.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } && !segment.contains("/"))
+        #expect(MailWebView.identity(fromSegment: segment) == nasty)
+        // one mail, one address: padding, other alphabets and stray bits are refused
+        #expect(MailWebView.identity(fromSegment: segment + "=") == nil)
+        #expect(MailWebView.identity(fromSegment: "aDphYjEz") == "h:ab13" && MailWebView.identity(fromSegment: "aDphYjF") == nil)  // stray bits in the last character
+        #expect(MailWebView.identity(fromSegment: "a+b/") == nil && MailWebView.identity(fromSegment: "%41") == nil)
+        #expect(MailWebView.identity(fromSegment: String(repeating: "A", count: 1_404)) == nil)
     }
 
     @Test func aPlainMailShowsHeadersTextAndAttachments() async throws {
-        let view = webView(try await webArchives())
+        let view = try webView(try await webArchives())
         let r = await get(view, invoice)
         #expect(r.status == 200)
         #expect(r.header("Content-Security-Policy") == MailWebView.csp)
@@ -75,7 +121,7 @@ struct WebViewTests {
     }
 
     @Test func htmlIsFramedSandboxedAndEscaped() async throws {
-        let view = webView(try await webArchives())
+        let view = try webView(try await webArchives())
         let r = await get(view, htmlOne)
         #expect(r.status == 200)
         let page = r.text
@@ -104,14 +150,14 @@ struct WebViewTests {
     }
 
     @Test func theTextViewShowsTheTextPart() async throws {
-        let view = webView(try await webArchives())
+        let view = try webView(try await webArchives())
         let r = await get(view, htmlOne + "?ansicht=text")
         #expect(r.status == 200 && r.text.contains("Hallo Jan, Text-Fassung.") && !r.text.contains("<iframe"))
         #expect(r.text.contains(">Mit Formatierung anzeigen</a>"))
     }
 
     @Test func attachmentsAreDownloadsOnly() async throws {
-        let view = webView(try await webArchives())
+        let view = try webView(try await webArchives())
         let r = await get(view, invoice + "/a/0")
         #expect(r.status == 200 && r.body == invoicePDF)
         #expect(r.header("Content-Type") == "application/octet-stream" && r.header("X-Content-Type-Options") == "nosniff")
@@ -126,7 +172,7 @@ struct WebViewTests {
     }
 
     @Test func aPersonSeesOnlyTheirOwnArchive() async throws {
-        let view = webView(try await webArchives())
+        let view = try webView(try await webArchives())
         let katjas = MailWebView.path(for: "mid:<k@example.org>")
         let other = await get(view, katjas)
         let missing = await get(view, MailWebView.path(for: "mid:<gibt-es-nicht@x>"))
@@ -137,7 +183,7 @@ struct WebViewTests {
     }
 
     @Test func whoAndWhereAreChecked() async throws {
-        let view = webView(try await webArchives())
+        let view = try webView(try await webArchives())
         #expect(await get(view, invoice, user: nil).status == 401)
         #expect(await get(view, invoice, user: "fremd").status == 403)
         #expect(await get(view, invoice, user: "jan\r\nX: y").status == 401)
@@ -149,12 +195,46 @@ struct WebViewTests {
         #expect(await get(view, "/").status == 200)
         #expect(await get(view, "/m/").status == 404)
         #expect(await get(view, "/x").status == 404)
-        #expect(await get(view, "/m/" + String(repeating: "a", count: 1_001)).status == 404)
+        #expect(await get(view, "/m/" + String(repeating: "a", count: 1_401)).status == 404)
+    }
+
+    @Test func onlyTheProxyGetsIn() async throws {
+        let lines = LockedLines()
+        let view = try webView(try await webArchives(), lines: lines)
+        // a neighbour on the pod's loopback knows the header name, not the secret
+        #expect(await get(view, invoice, authorization: nil).status == 401)
+        #expect(await get(view, invoice, authorization: "Basic " + Data("jan:falsch-falsch-falsch-falsch-falsch".utf8).base64EncodedString()).status == 401)
+        #expect(await get(view, invoice, authorization: "Bearer \(proxySecret)").status == 401)
+        #expect(await get(view, invoice, authorization: "Basic " + Data(proxySecret.utf8).base64EncodedString()).status == 401)  // no colon
+        #expect(await get(view, invoice, authorization: "Basic !!!").status == 401)
+        #expect(await get(view, invoice, authorization: "basic " + Data("x:\(proxySecret)".utf8).base64EncodedString()).status == 200)
+        #expect(lines.all.first?.hasSuffix("result=proxy_secret") == true)
+        #expect(throws: (any Error).self) {
+            try MailWebView(archives: ArchiveAccess(archives: [:]), users: [:], host: webHost, proxySecret: "kurz",
+                            timeZone: .current, log: { _ in })
+        }
+    }
+
+    @Test func errorPagesCarryThePolicy() async throws {
+        let view = try webView(try await webArchives())
+        for r in [await get(view, invoice, user: nil), await get(view, invoice, user: "fremd"), await get(view, "/x"),
+                  await get(view, invoice, host: "evil.test"), await get(view, invoice, authorization: nil)] {
+            #expect(r.header("Content-Security-Policy") == MailWebView.csp && r.header("X-Frame-Options") == "DENY", "\(r.status)")
+        }
+    }
+
+    @Test func trashedMailIsNotFound() async throws {
+        let archives = try await webArchives()
+        let writer = try ArchiveWriter(layout: try ArchiveLayout.open(at: archives["jan"]!, create: false))
+        #expect(try await writer.trash(["mid:<a@shop.test>"]) == 1)
+        let view = try webView(archives)
+        #expect(await get(view, invoice).status == 404)
+        #expect(await get(view, invoice + "/a/0").status == 404)
     }
 
     @Test func theLogNamesNeitherMailNorSubject() async throws {
         let lines = LockedLines()
-        let view = webView(try await webArchives(), lines: lines)
+        let view = try webView(try await webArchives(), lines: lines)
         _ = await get(view, invoice)
         _ = await get(view, invoice + "/a/0")
         _ = await get(view, invoice, user: "fremd")
@@ -179,6 +259,97 @@ struct WebViewTests {
             return r["structuredContent"]?["card"]?["items"]?.array?.first?["deep_link"]?.string
         }
         #expect(try await link(plain) == "mid:a@shop.test")
-        #expect(try await link(linked) == "https://mail.dev.paranoidsecurity.de/m/mid%3A%3Ca%40shop.test%3E")
+        #expect(try await link(linked) == "https://mail.dev.paranoidsecurity.de/m/bWlkOjxhQHNob3AudGVzdD4")
+    }
+
+    @Test func aRepeatedReferenceCannotMultiplyAnImage() async throws {
+        let png = pixelPNG + Data(repeating: 0, count: 100_000)  // ~133 KB as base64
+        let html = String(repeating: "<img src=\"cid:a\">", count: 10_000)
+        let view = try webView(try await archive(with: [relatedMail(id: "<repeat@x.test>", html: html, related: [("a", "image/png", png)])]))
+        let r = await get(view, MailWebView.path(for: "mid:<repeat@x.test>"))
+        #expect(r.status == 200)
+        // 8 MiB of embedded bytes at most, then the references stay as they are (blocked by the CSP)
+        #expect(r.body.count < 2 * MailWebView.maxInlineTotal + 1_000_000)
+        let page = r.text
+        let embeddedCount = page.components(separatedBy: "data:image/png;base64,").count - 1
+        #expect(embeddedCount > 0 && embeddedCount <= MailWebView.maxInlineTotal / 133_000 + 1)
+        #expect(page.contains("cid:a"))
+    }
+
+    @Test func referencesMatchExactlyAndOddOnesAreListed() async throws {
+        let one = pixelPNG, two = pixelPNG + Data([1])
+        let svg = Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".utf8)
+        let big = Data(repeating: 7, count: MailWebView.maxInlineImage + 1)
+        let html = #"<img src="cid:logo"><img src="CID:logo2"><img src="cid:vec"><img src="cid:big"><img src="cid:"><img src="cid:logo%40x">"#
+        let mail = relatedMail(id: "<odd@x.test>", html: html, related: [("logo", "image/png", one), ("logo2", "image/png", two),
+                                                                   ("vec", "image/svg+xml", svg), ("big", "image/jpeg", big)])
+        let view = try webView(try await archive(with: [mail]))
+        let page = await get(view, MailWebView.path(for: "mid:<odd@x.test>")).text
+        let doc = try #require(frame(page))
+        #expect(doc.contains("data:image/png;base64,\(one.base64EncodedString())&quot;"))  // logo, ends at its delimiter
+        #expect(doc.contains("data:image/png;base64,\(two.base64EncodedString())&quot;"))  // logo2 is not logo + "2"
+        #expect(!doc.contains("image/svg") && doc.contains("cid:vec") && doc.contains("cid:big"))
+        #expect(doc.contains("cid:&quot;") && doc.contains("cid:logo%40x"))  // empty and unknown left alone
+        // the SVG and the too large image are not visible in the frame: they are listed
+        #expect(page.contains("image/svg+xml · Bild aus dem Text") && page.contains("image/jpeg · Bild aus dem Text"))
+        // the text view embeds nothing and lists everything
+        let text = await get(view, MailWebView.path(for: "mid:<odd@x.test>") + "?ansicht=text").text
+        #expect(text.components(separatedBy: "Bild aus dem Text").count - 1 == 4)
+    }
+
+    @Test func hostileHTMLStaysInsideTheFrame() async throws {
+        let html = #"x"></iframe><script>alert(1)</script>&quot;><img src=x onerror=alert(2)></srcdoc><a href="/oauth2/sign_out">y</a>"#
+        let view = try webView(try await archive(with: [relatedMail(id: "<evil@x.test>", html: html)]))
+        let page = await get(view, MailWebView.path(for: "mid:<evil@x.test>")).text
+        #expect(page.components(separatedBy: "<iframe").count == 2 && page.components(separatedBy: "</iframe>").count == 2)
+        #expect(!page.contains("<script") && !page.contains("<img"))
+        let doc = try #require(frame(page))
+        #expect(doc.contains("&lt;/iframe&gt;&lt;script&gt;") && doc.contains("&amp;quot;&gt;"))
+    }
+
+    @Test func oversizedHTMLIsShownAsText() async throws {
+        let html = "<p>" + String(repeating: "a", count: MailWebView.maxHTMLBytes) + "</p>"
+        let view = try webView(try await archive(with: [relatedMail(id: "<huge@x.test>", html: html)]))
+        let page = await get(view, MailWebView.path(for: "mid:<huge@x.test>")).text
+        #expect(!page.contains("<iframe") && page.contains("Die Formatierung ist zu groß"))
+    }
+
+    @Test func attachmentNamesAreQuotedSafely() async throws {
+        let name = "Rech\"nung; x=1\r\nü.pdf"
+        let view = try webView(try await archive(with: [relatedMail(id: "<file@x.test>", html: "<p>x</p>", files: [(name, "application/pdf", invoicePDF)])]))
+        let r = await get(view, MailWebView.path(for: "mid:<file@x.test>") + "/a/0")
+        let disposition = try #require(r.header("Content-Disposition"))
+        #expect(r.status == 200 && !disposition.contains("\r") && !disposition.contains("\n"))
+        let ascii = try #require(disposition.split(separator: "\"").dropFirst().first)
+        #expect(!ascii.contains(";") && !ascii.contains("\\"))
+        #expect(disposition.contains("filename*=UTF-8''") && disposition.contains("%C3%BC"))
+    }
+
+    /// Over a real socket: headers as NIO joins them, the body refused, the URI as long as a link gets.
+    @Test func endToEndOverLoopback() async throws {
+        let view = try webView(try await webArchives())
+        let (ports, bound) = AsyncStream.makeStream(of: Int.self)
+        let task = Task {
+            try await HTTPServer.run(host: "127.0.0.1", port: 0, maxBody: 0, maxConnections: 8, bound: { bound.yield($0) }) { request in
+                await view.handle(request)
+            }
+        }
+        defer { task.cancel() }
+        var waiting = ports.makeAsyncIterator()
+        let port = try #require(await waiting.next())
+        func fetch(_ path: String, user: String? = "jan", host: String = webHost) async throws -> (Int, String) {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+            request.setValue(host, forHTTPHeaderField: "Host")
+            request.setValue(proxyAuth, forHTTPHeaderField: "Authorization")
+            if let user { request.setValue(user, forHTTPHeaderField: "X-Forwarded-Preferred-Username") }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return ((response as! HTTPURLResponse).statusCode, String(decoding: data, as: UTF8.self))
+        }
+        let (status, page) = try await fetch(invoice)
+        #expect(status == 200 && page.contains("Rechnung 4711"))
+        #expect(try await fetch(invoice, user: nil).0 == 401)
+        // the longest identity there is still fits into the request line
+        let long = "mid:<" + String(repeating: "x", count: 990) + "@y>"
+        #expect(try await fetch(MailWebView.path(for: long)).0 == 404)
     }
 }

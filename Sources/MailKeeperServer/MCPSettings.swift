@@ -41,13 +41,18 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         public var host: String
         /// The header the proxy puts the LLDAP name in.
         public var userHeader: String
+        /// The secret the proxy sends as Basic password: loopback is shared by every container of
+        /// the pod, the header alone would let any of them pass as anyone.
+        public var proxySecretFile: String
 
-        enum CodingKeys: String, CodingKey, CaseIterable { case listen, host, userHeader }
+        enum CodingKeys: String, CodingKey, CaseIterable { case listen, host, userHeader, proxySecretFile }
 
-        public init(listen: String = "127.0.0.1:8090", host: String, userHeader: String = "X-Forwarded-Preferred-Username") {
+        public init(listen: String = "127.0.0.1:8090", host: String, userHeader: String = "X-Forwarded-Preferred-Username",
+                    proxySecretFile: String) {
             self.listen = listen
             self.host = host
             self.userHeader = userHeader
+            self.proxySecretFile = proxySecretFile
         }
 
         public init(from decoder: Decoder) throws {
@@ -55,7 +60,8 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.init(listen: try c.decodeIfPresent(String.self, forKey: .listen) ?? "127.0.0.1:8090",
                       host: try c.decode(String.self, forKey: .host),
-                      userHeader: try c.decodeIfPresent(String.self, forKey: .userHeader) ?? "X-Forwarded-Preferred-Username")
+                      userHeader: try c.decodeIfPresent(String.self, forKey: .userHeader) ?? "X-Forwarded-Preferred-Username",
+                      proxySecretFile: try c.decode(String.self, forKey: .proxySecretFile))
         }
     }
 
@@ -239,6 +245,10 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
                   !["host", "authorization", "cookie"].contains(web.userHeader.lowercased()) else {
                 throw ConfigError("mcp.web: userHeader must be a header name such as X-Forwarded-Preferred-Username")
             }
+            guard web.proxySecretFile.hasPrefix("/") else { throw ConfigError("mcp.web: proxySecretFile must be an absolute path") }
+            guard web.proxySecretFile != directTokenFile, !clients.contains(where: { $0.tokenFile == web.proxySecretFile }) else {
+                throw ConfigError("mcp.web: proxySecretFile must not be a token file of the MCP path")
+            }
         }
     }
 
@@ -246,5 +256,6 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
     var files: [(String, String)] {
         [("mcp.directTokenFile", directTokenFile)] + clients.map { ("mcp.clients.\($0.name).tokenFile", $0.tokenFile) }
             + (ai?.keyFile.map { [("mcp.ai.keyFile", $0)] } ?? [])
+            + (web.map { [("mcp.web.proxySecretFile", $0.proxySecretFile)] } ?? [])
     }
 }
