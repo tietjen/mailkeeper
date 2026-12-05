@@ -44,7 +44,7 @@ content (ADR-0003: the app shows it with no scripts and no network).
      `+`, `;`, and Traefik, oauth2-proxy and Go's router treat encoded slashes and dots each in
      their own way (decode, clean, refuse) — the link written into Paperless must survive every
      hop unchanged. `?ansicht=text` shows the text part.
-   - `/m/<identity>/a/<n>` — attachment `n` (index into the parsed attachments) as a download.
+   - `/m/<id>/a/<n>` — attachment `n` (index into the parsed attachments) as a download.
    - `/` — who is logged in, a logout link; no search, no list (links come from Paperless and
      Kastelain).
    A mail of another person and a mail that does not exist give the same 404 ("does not exist or
@@ -85,6 +85,13 @@ content (ADR-0003: the app shows it with no scripts and no network).
 - `preferred_username` comes only from LLDAP: in the realm, "edit username" and self-registration
   are off, and no local Keycloak user (break-glass) carries a name that `mcp.users` maps.
 - The proxy logs no request paths (`--request-logging=false`): the path holds the mail's id.
+- The proxy secret reaches oauth2-proxy as `OAUTH2_PROXY_BASIC_AUTH_PASSWORD` from the Secret
+  (never as an argument, which would stand in the pod spec), without a trailing newline (the
+  proxy does not trim, this side does — a newline locks everyone out). `--set-basic-auth` stays
+  off (it would send the secret to the browser), `--pass-authorization-header` too (a second
+  `Authorization` value locks everyone out), `--skip-auth-strip-headers` at its default (client
+  headers of the same names are removed). With an alpha config instead of flags, the header is
+  an `injectRequestHeaders` entry with `basicAuthPassword`. Basic user = the session's `sub`.
 
 ## Consequences
 
@@ -95,6 +102,8 @@ content (ADR-0003: the app shows it with no scripts and no network).
 - The listener trusts a header once the proxy secret matched. Whoever holds the secret (the
   proxy, root on the node, a reader of the SOPS file) can pass as anyone — the same trust as the
   direct token of the MCP path.
+- An embeddable image counts as shown once `cid:<id>` appears anywhere in the HTML, also in a
+  comment: such an image is neither visible nor listed. Raster images only, this view only.
 - A relative link in a mail (`<a href="/oauth2/sign_out">`) resolves against this page: it can log
   the reader out or open another mail of theirs. Only GET, only reading; `<base href>` cannot fix
   it under `base-uri 'none'`, and the CSP forbids a script that could.

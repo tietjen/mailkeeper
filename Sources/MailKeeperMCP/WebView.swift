@@ -7,9 +7,9 @@ import Crypto
 import MailKeeperKit
 
 /// The web view of one mail (ADR-0018): the clickable target of links from Paperless and
-/// Kastelain. Read-only, like the connector, and on loopback only — an oauth2-proxy sidecar in
-/// the same pod is the only way in. It logs the user in at Keycloak and passes the LLDAP name in
-/// a header; this listener trusts that header because nothing else can reach it.
+/// Kastelain. Read-only, like the connector, and on loopback only, behind an oauth2-proxy
+/// sidecar in the same pod. The proxy logs the user in at Keycloak and passes the LLDAP name in
+/// a header, which this listener believes only together with the proxy's secret (below).
 ///
 /// A person sees only their own archive (ADR-0017 §3). Mail HTML is hostile: it is shown in a
 /// sandboxed frame (no scripts, no forms, no same origin) under a CSP that loads nothing from
@@ -80,7 +80,8 @@ public struct MailWebView: Sendable {
         var b64 = segment.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while b64.count % 4 != 0 { b64 += "=" }
         guard let data = Data(base64Encoded: b64), base64url(data) == segment,
-              let identity = String(data: data, encoding: .utf8), !identity.isEmpty, identity.utf8.count <= maxIdentity else { return nil }
+              let identity = String(data: data, encoding: .utf8), Data(identity.utf8) == data,  // Darwin drops a BOM
+              !identity.isEmpty, identity.utf8.count <= maxIdentity else { return nil }
         return identity
     }
 
@@ -176,7 +177,7 @@ public struct MailWebView: Sendable {
         let parts = authorization.split(separator: " ", maxSplits: 1)
         guard parts.count == 2, parts[0].lowercased() == "basic",
               let decoded = Data(base64Encoded: String(parts[1]).trimmingCharacters(in: .whitespaces)),
-              let colon = decoded.firstIndex(of: UInt8(ascii: ":")) else { return false }
+              let colon = decoded.lastIndex(of: UInt8(ascii: ":")) else { return false }  // the secret has none
         let got = Array(SHA256.hash(data: decoded[decoded.index(after: colon)...]))
         var diff: UInt8 = 0
         for (a, b) in zip(got, proxySecretDigest) { diff |= a ^ b }
@@ -276,42 +277,53 @@ public struct MailWebView: Sendable {
             guard !cid.isEmpty else { continue }
             if byCID[cid.lowercased()] == nil { byCID[cid.lowercased()] = i }
         }
-        var out = ""
-        out.reserveCapacity(html.utf8.count)
+        // Over the UTF-8 bytes: `cid:` and every delimiter are ASCII, and an ASCII byte never occurs
+        // inside a multi-byte sequence, so cutting there keeps the text valid — and the scan is
+        // linear on every platform, whatever Foundation's string search costs.
+        let bytes = Array(html.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count)
         var budget = maxInlineTotal
-        var uris: [Int: String] = [:]
+        var uris: [Int: [UInt8]] = [:]
         var embedded = Set<Int>()
-        let delimiters = Set("\"'()<>\\ \t\r\n;,".unicodeScalars)
-        var cursor = html.startIndex
-        while let hit = html.range(of: "cid:", options: .caseInsensitive, range: cursor..<html.endIndex) {
-            out += html[cursor..<hit.lowerBound]
-            var end = hit.upperBound
-            while end < html.endIndex, !delimiters.contains(html.unicodeScalars[end]) { end = html.unicodeScalars.index(after: end) }
-            let raw = html[hit.upperBound..<end]
-            cursor = end
-            let key = (String(raw).removingPercentEncoding ?? String(raw)).lowercased()  // RFC 2392: cid URLs are %-encoded
-            guard !key.isEmpty, let index = byCID[key] else {
-                out += html[hit.lowerBound..<end]  // left as it is: the CSP blocks it
+        let delimiters = Set("\"'()<>\\ \t\r\n;,".utf8)
+        func isCID(at i: Int) -> Bool {
+            i + 4 <= bytes.count && bytes[i] | 0x20 == UInt8(ascii: "c") && bytes[i + 1] | 0x20 == UInt8(ascii: "i")
+                && bytes[i + 2] | 0x20 == UInt8(ascii: "d") && bytes[i + 3] == UInt8(ascii: ":")
+        }
+        var i = 0
+        while i < bytes.count {
+            guard isCID(at: i) else {
+                out.append(bytes[i])
+                i += 1
                 continue
             }
-            let a = message.attachments[index]
-            let estimate = (a.size + 2) / 3 * 4 + 32
-            if uris[index] == nil, a.size <= maxInlineImage, estimate <= budget, let data = message.data(of: a), data.count <= maxInlineImage {
-                uris[index] = "data:\(a.mimeType.lowercased());base64,\(data.base64EncodedString())"
+            var end = i + 4
+            while end < bytes.count, !delimiters.contains(bytes[end]) { end += 1 }
+            let raw = String(decoding: bytes[(i + 4)..<end], as: UTF8.self)
+            let key = (raw.removingPercentEncoding ?? raw).lowercased()  // RFC 2392: cid URLs are %-encoded
+            if !key.isEmpty, let index = byCID[key] {
+                let a = message.attachments[index]
+                let estimate = (a.size + 2) / 3 * 4 + 32
+                if uris[index] == nil, a.size <= maxInlineImage, estimate <= budget, let data = message.data(of: a),
+                   data.count <= maxInlineImage {
+                    uris[index] = Array("data:\(a.mimeType.lowercased());base64,\(data.base64EncodedString())".utf8)
+                }
+                if let uri = uris[index], uri.count <= budget {
+                    out += uri
+                    budget -= uri.count
+                    embedded.insert(index)
+                    i = end
+                    continue
+                }
             }
-            if let uri = uris[index], uri.utf8.count <= budget {
-                out += uri
-                budget -= uri.utf8.count
-                embedded.insert(index)
-            } else {
-                out += html[hit.lowerBound..<end]
-            }
+            out += bytes[i..<end]  // left as it is: the CSP blocks it
+            i = end
         }
-        out += html[cursor..<html.endIndex]
         let head = "<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\">"
             + "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><base target=\"_blank\">"
             + "<style>body{font:15px/1.45 system-ui,sans-serif;margin:12px;word-wrap:break-word;color:#111;background:#fff}img{max-width:100%;height:auto}</style>"
-        return Framed(document: head + out, embedded: embedded)
+        return Framed(document: head + String(decoding: out, as: UTF8.self), embedded: embedded)
     }
 
     func attachment(person: String, identity: String, index: Int) async throws -> HTTPResponse {

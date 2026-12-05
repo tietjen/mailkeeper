@@ -71,6 +71,7 @@ func webArchives() async throws -> [String: URL] {
 }
 
 let proxySecret = String(repeating: "p", count: 32)
+let longID = String(repeating: "x", count: 980)  // mid:<…@y.test> ≈ 1 000 bytes, the longest identity the view takes
 let proxyAuth = "Basic " + Data("jan@example.org:\(proxySecret)".utf8).base64EncodedString()
 
 func webView(_ archives: [String: URL], lines: LockedLines = LockedLines()) throws -> MailWebView {
@@ -109,6 +110,7 @@ struct WebViewTests {
         #expect(MailWebView.identity(fromSegment: "aDphYjEz") == "h:ab13" && MailWebView.identity(fromSegment: "aDphYjF") == nil)  // stray bits in the last character
         #expect(MailWebView.identity(fromSegment: "a+b/") == nil && MailWebView.identity(fromSegment: "%41") == nil)
         #expect(MailWebView.identity(fromSegment: String(repeating: "A", count: 1_404)) == nil)
+        #expect(MailWebView.identity(fromSegment: MailWebView.base64url(Data([0xEF, 0xBB, 0xBF]) + Data("h:1".utf8))) == nil)  // BOM
     }
 
     @Test func aPlainMailShowsHeadersTextAndAttachments() async throws {
@@ -279,6 +281,16 @@ struct WebViewTests {
         #expect(page.contains("cid:a"))
     }
 
+    @Test func theScanIsLinear() {
+        // 500 000 references in ~3.5 MB: quadratic would take minutes, linear well under a second
+        let html = String(repeating: "cid:x ", count: 500_000)
+        let message = MIMEParser.parse(relatedMail(id: "<lin@x.test>", html: "<p>x</p>"))
+        let started = ContinuousClock.now
+        let framed = MailWebView.frameDocument(html, message: message)
+        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(framed.document.hasSuffix("cid:x ") && framed.embedded.isEmpty)
+    }
+
     @Test func referencesMatchExactlyAndOddOnesAreListed() async throws {
         let one = pixelPNG, two = pixelPNG + Data([1])
         let svg = Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".utf8)
@@ -330,7 +342,11 @@ struct WebViewTests {
 
     /// Over a real socket: headers as NIO joins them, the body refused, the URI as long as a link gets.
     @Test func endToEndOverLoopback() async throws {
-        let view = try webView(try await webArchives())
+        let archives = try await webArchives()
+        let jan = try ArchiveLayout.open(at: archives["jan"]!, create: false)
+        _ = try await ArchiveWriter(layout: jan).ingest(relatedMail(id: "<\(longID)@y.test>", html: "<p>lang</p>"),
+                                                        at: LocationInfo(account: "parasec", mailbox: "INBOX"))
+        let view = try webView(archives)
         let (ports, bound) = AsyncStream.makeStream(of: Int.self)
         let task = Task {
             try await HTTPServer.run(host: "127.0.0.1", port: 0, maxBody: 0, maxConnections: 8, bound: { bound.yield($0) }) { request in
@@ -351,8 +367,22 @@ struct WebViewTests {
         let (status, page) = try await fetch(invoice)
         #expect(status == 200 && page.contains("Rechnung 4711"))
         #expect(try await fetch(invoice, user: nil).0 == 401)
-        // the longest identity there is still fits into the request line
-        let long = "mid:<" + String(repeating: "x", count: 990) + "@y>"
-        #expect(try await fetch(MailWebView.path(for: long)).0 == 404)
+        // the longest Message-ID still fits into the request line and is found
+        #expect(try await fetch(MailWebView.path(for: "mid:<\(longID)@y.test>")).0 == 200)
+        // two user headers are joined by the server and refused
+        var twice = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(invoice)")!)
+        twice.setValue(webHost, forHTTPHeaderField: "Host")
+        twice.setValue(proxyAuth, forHTTPHeaderField: "Authorization")
+        twice.addValue("jan", forHTTPHeaderField: "X-Forwarded-Preferred-Username")
+        twice.addValue("katja", forHTTPHeaderField: "X-Forwarded-Preferred-Username")
+        let (_, joined) = try await URLSession.shared.data(for: twice)
+        #expect((joined as! HTTPURLResponse).statusCode == 401)
+        // a body is refused before the handler sees it
+        var post = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(invoice)")!)
+        post.httpMethod = "POST"
+        post.httpBody = Data("x".utf8)
+        post.setValue(webHost, forHTTPHeaderField: "Host")
+        let (_, refused) = try await URLSession.shared.data(for: post)
+        #expect((refused as! HTTPURLResponse).statusCode == 413)
     }
 }
