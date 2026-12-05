@@ -67,8 +67,10 @@ struct PaperlessUploader {
         // Earlier passes first: tasks Paperless finished since, documents not yet handed over.
         for record in open.sorted(by: { $0.at < $1.at }) {
             if record.state == .submitted, let task = record.task {
-                // a day without Paperless finishing and the mail no longer listed: nothing to hand over again
-                if messages[record.identity] == nil, now().timeIntervalSince(record.at) > Self.staleSubmission {
+                let result = try await client.task(task)
+                // Still not done after a day and the mail no longer listed: nothing to hand over again.
+                // Asked first — Paperless may have made the document meanwhile (review round 3, S10).
+                if result == .waiting, messages[record.identity] == nil, now().timeIntervalSince(record.at) > Self.staleSubmission {
                     var gone = record
                     gone.state = .failed
                     gone.at = now()
@@ -76,7 +78,7 @@ struct PaperlessUploader {
                     try store.append(gone)
                     continue
                 }
-                try await settle(record, result: try await client.task(task), store: store, names: names, now: now)
+                try await settle(record, result: result, store: store, names: names, now: now)
             } else if record.state == .created, let document = record.document {
                 try await handOver(record, document: document, store: store, names: names, now: now)
             }
@@ -129,14 +131,16 @@ struct PaperlessUploader {
                 task = try await client.upload(request)
                 try flush()
             } catch let error as PaperlessError where error.concernsThisFile {
-                let kind = error.description  // status and path: the same refusal, whatever the server's text
+                let kind = Self.refusalKind(error)
                 if held.first.map({ $0.refusal != kind }) ?? false { try flush() }
-                // held ones are not in the record yet, so nothing is counted twice
-                let before = store.trailingRefusals.kind == kind ? store.trailingRefusals.count : 0
-                let series = before + held.filter { $0.refusal == kind }.count + 1
-                if series >= Self.systematicRefusals {
+                // Counted by mail: held ones are not in the record yet, so nothing is counted twice.
+                var mails = store.trailingRefusals.kind == kind ? store.trailingRefusals.mails : []
+                mails.formUnion(held.map(\.identity))
+                mails.insert(item.identity)
+                if mails.count >= Self.systematicRefusals {
                     held.removeAll()  // nothing marked: the request, not the files, is wrong
-                    throw PaperlessError.unexpected("\(series) Dateien in Folge abgelehnt (\(kind)) — Anfrage oder Rechte prüfen")
+                    throw PaperlessError.unexpected("Dateien aus \(mails.count) Mails in Folge gleich abgelehnt (\(error.description)) — "
+                        + "Anfrage, Rechte oder Paperless prüfen; liegt es doch an diesen Dateien: ihre Endung aus paperless.extensions nehmen (ADR-0019)")
                 }
                 // A resubmission refused leaves the earlier submission standing (its task may still finish).
                 if store.latest[a.sha256]?.state == .submitted { continue }
@@ -157,6 +161,13 @@ struct PaperlessUploader {
         var result = counts(store, queued: queue().count)
         result.unavailable = unavailable
         return result
+    }
+
+    /// The series key of a refusal: status and path, plus a digest of Paperless' text — the same
+    /// refusal, without the text (it may quote file names) going anywhere.
+    static func refusalKind(_ error: PaperlessError) -> String {
+        if case .http(_, _, let detail) = error { return error.description + " #" + String(sha256Hex(Data(detail.utf8)).prefix(8)) }
+        return error.description
     }
 
     /// The sender's address as a correspondent's name: trimmed, at most 128 characters as Django

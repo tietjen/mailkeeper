@@ -472,6 +472,38 @@ struct PaperlessUploadTests {
         #expect(FakePaperless.with { $0.calls }.filter { $0.method == "PATCH" }.count == patches)  // not every run
     }
 
+    @Test func oneMailWithFilesPaperlessCannotTakeDoesNotStopTheExport() async throws {
+        // review round 3, S9: three refusals from one mail are about those files
+        FakePaperless.reset { $0.refuseUploadsWith = 400 }
+        let s = try await Self.setup([(message(id: "<p1@shop.test>", parts: [
+            ("A.pdf", "application/pdf", typed("pdf", 5_000, seed: 81)), ("B.pdf", "application/pdf", typed("pdf", 5_000, seed: 82)),
+            ("C.pdf", "application/pdf", typed("pdf", 5_000, seed: 83)), ("D.pdf", "application/pdf", typed("pdf", 5_000, seed: 84)),
+        ]), "INBOX")])
+        #expect(try await Self.pass(s).failed == 4)
+    }
+
+    @Test func aTaskFinishedWhileTheExportWasDownIsSettledEvenIfTheMailIsGone() async throws {
+        // review round 3, S10: asked before giving up
+        FakePaperless.reset()
+        let s = try await Self.setup([(message(id: "<t1@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        let decided = try s.dryRun.decide(layout: s.layout)
+        let item = try #require(decided.toUpload.first)
+        // Paperless made document 500 for task t-1; the record is two days old, the mail no longer listed
+        let file = Self.pdf
+        FakePaperless.with { st in
+            st.checksums[sha256Hex(file)] = 500
+            st.owners[500] = st.uploader
+            st.tasks["t-1234567"] = ["task_id": "t-1234567", "status": "success", "result_data": ["document_id": 500]]
+        }
+        let store = try UploadStore(url: UploadStore.url(directory: s.settings.ledgerDirectory, person: "jan"))
+        try store.append(UploadRecord(sha256: item.attachment.sha256, identity: item.identity, filename: item.attachment.filename,
+                                      at: Date().addingTimeInterval(-2 * 86_400), state: .submitted, task: "t-1234567"))
+        var uploader = PaperlessUploader(settings: s.settings, upload: Self.upload, person: Self.person, personID: "jan", client: Self.client())
+        uploader.pollInterval = .milliseconds(5)
+        let counts = try await uploader.run(layout: s.layout, pending: decided.toUpload, messages: [:])
+        #expect(counts.created == 1 && counts.failed == 0 && FakePaperless.with { $0.owners } == [500: 3])
+    }
+
     @Test func aHandoverThePermissionsForbidStopsThePassAndStaysOpen() async throws {
         // review round 2, B3: 403 is a missing permission, never "handed over"
         FakePaperless.reset { $0.ownerStatus = 403 }

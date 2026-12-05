@@ -64,9 +64,11 @@ TJ decided on 2026-12-05:
    pass, and a file handed over twice comes back as a duplicate naming the document.
 7. **Stopping:** Paperless unreachable, a 5xx, a refused token (401/403), or any 4xx that is a
    moment (408, 409, 423, 429 …) ends the pass — the next run carries on. 400, 413, 415 and 422 for
-   one upload mark that file `failed` and the pass goes on — but three in a row with the same
-   status on the same call end it, also across passes (one file per pass at switch-on): that is the
-   request, not the files. Refusals are held back until the series breaks, so the stop marks no
+   one upload mark that file `failed` and the pass goes on — but the same refusal (status, call and
+   Paperless' text, as a digest) for files of three different mails in a row ends it, also across
+   passes (one file per pass at switch-on): that is the request, not the files. Several files of one
+   mail never trip it. If it is the files after all, the way out is to take their extension out of
+   `paperless.extensions` (the error says so). Refusals are held back until the series breaks, so the stop marks no
    file; at most two are marked before it. A task still running after `taskWaitSeconds` ends the
    pass too (Paperless' queue is backed up); one still unknown or pending after 24 hours is handed
    over again (Paperless names the document if it has it). A copy that is missing, damaged or
@@ -100,6 +102,9 @@ marked two files per pass and never fired with one file per pass (now held back,
 passes). Also: a forgotten task of a mail no longer listed ends after a day, a refused
 resubmission leaves the earlier one standing, documents gone at the handover are not linked, copies
 not readable now are counted.
+Round 3: no blocker. Taken: the series could not be left when the files were at fault (now by mail,
+with the text's digest, and the way out named); a forgotten task was given up before asking
+Paperless once more.
 
 ## Consequences
 

@@ -33,7 +33,8 @@ public struct UploadRecord: Codable, Sendable, Equatable {
     /// to the upload user, so only that user and superusers see it (fail-closed).
     public var owned: Bool?
     public var error: String?
-    /// For an upload Paperless refused: status and path, the series key.
+    /// For an upload Paperless refused: status, path and a digest of the server's text — the
+    /// series key (the text itself stays out of it, it may quote file names).
     public var refusal: String?
 
     public init(sha256: String, identity: String, filename: String, at: Date, state: State, task: String? = nil,
@@ -74,7 +75,9 @@ final class UploadStore {
     private(set) var latest: [String: UploadRecord] = [:]
     /// Refusals at the end of the record, all for the same reason (`refusalKind`), with nothing
     /// that went through after them — a series that may span passes (review round 2, S8).
-    private(set) var trailingRefusals: (kind: String, count: Int) = ("", 0)
+    /// Counted by mail: one mail with three files Paperless cannot take (HEIC photos, say) is
+    /// about those files, not about the request.
+    private(set) var trailingRefusals: (kind: String, mails: Set<String>) = ("", [])
 
     /// The reason a refused upload is written down under (status and path, no server text).
     static func refusalKind(_ record: UploadRecord) -> String? {
@@ -84,9 +87,9 @@ final class UploadStore {
 
     private func track(_ record: UploadRecord) {
         if let kind = Self.refusalKind(record) {
-            trailingRefusals = trailingRefusals.kind == kind ? (kind, trailingRefusals.count + 1) : (kind, 1)
+            trailingRefusals = trailingRefusals.kind == kind ? (kind, trailingRefusals.mails.union([record.identity])) : (kind, [record.identity])
         } else if record.state != .failed {
-            trailingRefusals = ("", 0)
+            trailingRefusals = ("", [])
         }
     }
 
