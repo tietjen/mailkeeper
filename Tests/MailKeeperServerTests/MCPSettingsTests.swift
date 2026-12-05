@@ -82,3 +82,44 @@ struct MCPSettingsTests {
         refused(#""timeZone": "Europe/Berlin""#, #""timeZone": "Europe/Berlin", "debug": true"#, "unknown field")
     }
 }
+
+@Suite("mailkeeper-mcp: Konfiguration der Web-Ansicht")
+struct MCPWebSettingsTests {
+    static func withWeb(_ web: String) -> String {
+        MCPSettingsTests.config(MCPSettingsTests.section.replacingOccurrences(
+            of: #""timeZone": "Europe/Berlin""#, with: #""web": "# + web + #", "timeZone": "Europe/Berlin""#))
+    }
+
+    func load(_ json: String) throws -> ServerConfig {
+        let c = try JSONDecoder().decode(ServerConfig.self, from: Data(json.utf8))
+        try c.validate()
+        return c
+    }
+
+    @Test func aWebSectionLoadsWithDefaults() throws {
+        let c = try load(Self.withWeb(#"{"host": "mail.dev.paranoidsecurity.de", "proxySecretFile": "/run/secrets/mailkeeper-web/proxy-secret"}"#))
+        #expect(c.mcp?.web == MCPSettings.Web(listen: "127.0.0.1:8090", host: "mail.dev.paranoidsecurity.de",
+                                              userHeader: "X-Forwarded-Preferred-Username",
+                                              proxySecretFile: "/run/secrets/mailkeeper-web/proxy-secret"))
+        #expect(try load(MCPSettingsTests.config(MCPSettingsTests.section)).mcp?.web == nil)
+    }
+
+    @Test(arguments: [
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de", "listen": "0.0.0.0:8090"}"#,  // reachable from the cluster: header forgeable
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de", "listen": "127.0.0.1:8000"}"#,  // the MCP port
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de", "listen": "127.0.0.1:8080"}"#,  // the health port
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de:443"}"#,
+        #"{"proxySecretFile": "/s/p", "host": "Mail.Dev.Paranoidsecurity.de"}"#,
+        #"{"proxySecretFile": "/s/p", "host": "localhost"}"#,
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de", "userHeader": "Cookie"}"#,
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de", "userHeader": "X User"}"#,
+        #"{"proxySecretFile": "/s/p", "host": "mail.dev.paranoidsecurity.de", "extra": 1}"#,
+        #"{"proxySecretFile": "/s/p", "listen": "127.0.0.1:8090"}"#,
+        #"{"host": "mail.dev.paranoidsecurity.de"}"#,  // no secret: the header alone would be enough
+        #"{"proxySecretFile": "s/p", "host": "mail.dev.paranoidsecurity.de"}"#,
+        #"{"proxySecretFile": "/run/secrets/mailkeeper-mcp/direct-token", "host": "mail.dev.paranoidsecurity.de"}"#,
+    ])
+    func badWebSectionsAreRefused(_ web: String) {
+        #expect(throws: (any Error).self) { try load(Self.withWeb(web)) }
+    }
+}

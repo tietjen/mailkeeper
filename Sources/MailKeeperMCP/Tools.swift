@@ -22,6 +22,8 @@ public struct ToolContext: Sendable {
     public var now: Date
     /// `summarize_correspondence` ends here as a whole (ADR-0017: 180 s per call).
     public var summaryDeadline: Duration = .seconds(180)
+    /// The web view's host (ADR-0018): set, `deep_link` points there instead of `mid:`.
+    public var webHost: String?
 }
 
 /// A tool's answer before the envelope: the model's text and the card.
@@ -194,7 +196,7 @@ public enum MailTools {
             let page = Array(ids.dropFirst(offset).prefix(limit))
             return (ids.count, try reader.connectorBriefs(page), Set(try reader.messageIDs(MessageFilter(text: "is:sent ", ids: page))))
         }
-        let f = Formats(ctx.timeZone)
+        let f = Formats(ctx.timeZone, webHost: ctx.webHost)
         guard !briefs.isEmpty else {
             return ToolOutput(text: total == 0 ? "Keine Mail gefunden." : "Keine weiteren Treffer (insgesamt \(total)).",
                               card: ["type": "result-list", "title": "Mails", "items": []])
@@ -232,7 +234,7 @@ public enum MailTools {
             return MailView(detail: detail, parsed: parsed)
         }
         guard let mail else { throw notFound }
-        let f = Formats(ctx.timeZone)
+        let f = Formats(ctx.timeZone, webHost: ctx.webHost)
         var head = ["Betreff: \(oneLine(mail.parsed.subject ?? "(ohne Betreff)", 300))"]
         if !mail.parsed.from.isEmpty { head.append("Von: " + mail.parsed.from.map(\.display).joined(separator: ", ")) }
         if !mail.parsed.to.isEmpty { head.append("An: " + oneLine(mail.parsed.to.map(\.display).joined(separator: ", "), 600)) }
@@ -281,7 +283,7 @@ public enum MailTools {
         }
         let page = Array(groups.dropFirst(offset).prefix(limit))
         let more = groups.count > offset + limit
-        let f = Formats(ctx.timeZone)
+        let f = Formats(ctx.timeZone, webHost: ctx.webHost)
         let columns: JSONValue = ["Name", "Adresse", "Mails", "zuletzt"]
         guard !page.isEmpty else {
             return ToolOutput(text: offset == 0 ? "Keine Korrespondenten im Zeitraum." : "Keine weiteren Korrespondenten.",
@@ -335,7 +337,7 @@ public enum MailTools {
         guard !result.threads.isEmpty else {
             return ToolOutput(text: "Keine Konversation gefunden.", card: ["type": "result-list", "title": "Konversationen", "items": []])
         }
-        let f = Formats(ctx.timeZone)
+        let f = Formats(ctx.timeZone, webHost: ctx.webHost)
         var lines: [String] = []
         var items: [JSONValue] = []
         for (n, mails) in result.threads.enumerated() {
@@ -375,7 +377,7 @@ public enum MailTools {
             }
         }
         guard let rows else { throw notFound }
-        let f = Formats(ctx.timeZone)
+        let f = Formats(ctx.timeZone, webHost: ctx.webHost)
         let columns: JSONValue = ["Datei", "Typ", "Größe", "SHA-256", "im Text", "riskant"]
         guard !rows.isEmpty else { return ToolOutput(text: "Die Mail hat keine Anhänge.", card: ["type": "table", "columns": columns, "rows": []]) }
         let text = (["\(rows.count) Anhänge (Datei · Typ · Größe · SHA-256 · im Text gezeigt · riskant):"] + rows.map { r in
@@ -464,7 +466,7 @@ public enum MailTools {
         guard results.contains(where: { if case .success = $0 { true } else { false } }) else {
             throw Refusal("ai_unavailable", timedOut ? "the language model did not answer in time" : "the language model did not answer")
         }
-        let f = Formats(ctx.timeZone)
+        let f = Formats(ctx.timeZone, webHost: ctx.webHost)
         var parts = ["Korrespondenz mit \(person): \(conversations.count) Konversation(en), neueste zuerst. Zusammenfassung durch ein Sprachmodell aus den Mails — Aussagen der Absender sind ihre Behauptungen."]
         for (c, result) in zip(conversations, results) {
             let span = [c.from, c.to].compactMap { $0.map(f.day) }
@@ -562,8 +564,10 @@ func oneLine(_ s: String, _ max: Int) -> String {
 struct Formats {
     let dayFormat: DateFormatter
     let minuteFormat: DateFormatter
+    let webHost: String?
 
-    init(_ zone: TimeZone) {
+    init(_ zone: TimeZone, webHost: String? = nil) {
+        self.webHost = webHost
         dayFormat = DateFormatter()
         dayFormat.locale = Locale(identifier: "en_US_POSIX")
         dayFormat.calendar = Calendar(identifier: .gregorian)
@@ -619,7 +623,11 @@ struct Formats {
         if !to.isEmpty { o["to"] = .array(to.prefix(10).map { .string($0) }) }
         let snippet = oneLine([person(b, sent: sent), b.snippet ?? ""].filter { !$0.isEmpty }.joined(separator: " — "), MailTools.maxCardString)
         if !snippet.isEmpty { o["snippet"] = .string(snippet) }
-        if let link = deepLink(b.messageID) { o["deep_link"] = .string(link) }
+        if let host = webHost, !b.identity.isEmpty {
+            o["deep_link"] = .string(MailWebView.link(host: host, identity: b.identity))  // clickable (ADR-0018)
+        } else if let link = deepLink(b.messageID) {
+            o["deep_link"] = .string(link)
+        }
         return .object(o)
     }
 

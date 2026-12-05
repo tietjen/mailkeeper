@@ -28,6 +28,42 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
     public var timeZone: String
     /// `summarize_correspondence`: LiteLLM only. Absent: the tool refuses with `ai_unavailable`.
     public var ai: AI?
+    /// The web view of a mail (ADR-0018). Absent: no web listener, `deep_link` stays `mid:`.
+    public var web: Web?
+
+    /// The web view: a third listener on loopback, behind an oauth2-proxy sidecar (Keycloak).
+    public struct Web: Decodable, Sendable, Equatable {
+        /// Loopback only (`127.0.0.1:8090`): the proxy in the same pod is the only way in, and
+        /// only through it is the user header trustworthy.
+        public var listen: String
+        /// The public name, without a port (`mail.dev.paranoidsecurity.de`): the `Host` the
+        /// view accepts and the host of the links it hands out.
+        public var host: String
+        /// The header the proxy puts the LLDAP name in.
+        public var userHeader: String
+        /// The secret the proxy sends as Basic password: loopback is shared by every container of
+        /// the pod, the header alone would let any of them pass as anyone.
+        public var proxySecretFile: String
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case listen, host, userHeader, proxySecretFile }
+
+        public init(listen: String = "127.0.0.1:8090", host: String, userHeader: String = "X-Forwarded-Preferred-Username",
+                    proxySecretFile: String) {
+            self.listen = listen
+            self.host = host
+            self.userHeader = userHeader
+            self.proxySecretFile = proxySecretFile
+        }
+
+        public init(from decoder: Decoder) throws {
+            try requireKnownKeys(decoder, CodingKeys.self, in: "mcp.web")
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(listen: try c.decodeIfPresent(String.self, forKey: .listen) ?? "127.0.0.1:8090",
+                      host: try c.decode(String.self, forKey: .host),
+                      userHeader: try c.decodeIfPresent(String.self, forKey: .userHeader) ?? "X-Forwarded-Preferred-Username",
+                      proxySecretFile: try c.decode(String.self, forKey: .proxySecretFile))
+        }
+    }
 
     public struct AI: Decodable, Sendable, Equatable {
         /// OpenAI-compatible base URL, e.g. `http://litellm.litellm:4000/v1`.
@@ -83,12 +119,12 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
                                                 "summarize_correspondence"]
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case listen, health, allowedHosts, audience, jwksURL, users, directTokenFile, directPerson, clients, timeZone, ai
+        case listen, health, allowedHosts, audience, jwksURL, users, directTokenFile, directPerson, clients, timeZone, ai, web
     }
 
     public init(listen: String = "127.0.0.1:8000", health: String = "0.0.0.0:8080", allowedHosts: [String], audience: String,
                 jwksURL: String, users: [String: String], directTokenFile: String, directPerson: String,
-                clients: [Client] = [], timeZone: String, ai: AI? = nil) {
+                clients: [Client] = [], timeZone: String, ai: AI? = nil, web: Web? = nil) {
         self.listen = listen
         self.health = health
         self.allowedHosts = allowedHosts
@@ -100,6 +136,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         self.clients = clients
         self.timeZone = timeZone
         self.ai = ai
+        self.web = web
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,7 +149,8 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
                   directTokenFile: try c.decode(String.self, forKey: .directTokenFile),
                   directPerson: try c.decode(String.self, forKey: .directPerson),
                   clients: try c.decodeIfPresent([Client].self, forKey: .clients) ?? [],
-                  timeZone: try c.decode(String.self, forKey: .timeZone), ai: try c.decodeIfPresent(AI.self, forKey: .ai))
+                  timeZone: try c.decode(String.self, forKey: .timeZone), ai: try c.decodeIfPresent(AI.self, forKey: .ai),
+                  web: try c.decodeIfPresent(Web.self, forKey: .web))
     }
 
     /// `host:port` or `[v6]:port`.
@@ -191,11 +229,33 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
             if let keyFile = ai.keyFile, !keyFile.hasPrefix("/") { throw ConfigError("mcp.ai: keyFile must be an absolute path") }
             guard (10...600).contains(ai.timeoutSeconds) else { throw ConfigError("mcp.ai: timeoutSeconds must be 10–600") }
         }
+        if let web {
+            guard let address = Self.hostPort(web.listen) else { throw ConfigError("mcp.web: listen must be host:port") }
+            guard ["127.0.0.1", "::1"].contains(address.host) else {
+                throw ConfigError("mcp.web: listen must be loopback — only the proxy in the pod may reach it, else the user header could be forged")
+            }
+            guard address.port != listen.port, address.port != health.port else {
+                throw ConfigError("mcp.web: listen needs a port of its own (not the MCP or health port)")
+            }
+            guard web.host.range(of: #"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"#,
+                                 options: .regularExpression) != nil else {
+                throw ConfigError("mcp.web: host must be a lower-case DNS name without port, e.g. mail.dev.paranoidsecurity.de")
+            }
+            guard web.userHeader.range(of: #"^[A-Za-z][A-Za-z0-9-]{0,63}$"#, options: .regularExpression) != nil,
+                  !["host", "authorization", "cookie"].contains(web.userHeader.lowercased()) else {
+                throw ConfigError("mcp.web: userHeader must be a header name such as X-Forwarded-Preferred-Username")
+            }
+            guard web.proxySecretFile.hasPrefix("/") else { throw ConfigError("mcp.web: proxySecretFile must be an absolute path") }
+            guard web.proxySecretFile != directTokenFile, !clients.contains(where: { $0.tokenFile == web.proxySecretFile }) else {
+                throw ConfigError("mcp.web: proxySecretFile must not be a token file of the MCP path")
+            }
+        }
     }
 
     /// Files that must not lie inside an archive.
     var files: [(String, String)] {
         [("mcp.directTokenFile", directTokenFile)] + clients.map { ("mcp.clients.\($0.name).tokenFile", $0.tokenFile) }
             + (ai?.keyFile.map { [("mcp.ai.keyFile", $0)] } ?? [])
+            + (web.map { [("mcp.web.proxySecretFile", $0.proxySecretFile)] } ?? [])
     }
 }
