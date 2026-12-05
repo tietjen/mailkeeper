@@ -60,6 +60,9 @@ public struct LedgerAttachment: Codable, Sendable, Equatable {
         case type
         /// Below `minBytes` (`minImageBytes` for images).
         case small
+        /// The bytes are not what the extension says (`PaperlessContent`): a "PDF" that is an
+        /// HTML page, a program, a broken download (ADR-0019).
+        case content
         /// Would have gone, but the rule does not match the message (newsletter, spam …).
         case rule
         /// The same bytes were handed over before (Paperless refuses duplicates by checksum).
@@ -125,6 +128,8 @@ final class Ledger {
     /// Messages whose copy was missing or damaged when last tried, written down once.
     private(set) var openProblems = Set<String>()
     private(set) var uploaded = Set<String>()
+    /// Every attachment decided `upload`, in the order decided — what the upload works through.
+    private(set) var toUpload: [PendingUpload] = []
     private var counts = LedgerCounts()
 
     /// Decided messages, and as problems the final ones plus those still unreadable.
@@ -173,7 +178,10 @@ final class Ledger {
             return
         }
         decided.insert(record.identity)
-        for a in record.attachments where a.decision == .upload { uploaded.insert(a.sha256) }
+        for a in record.attachments where a.decision == .upload {
+            uploaded.insert(a.sha256)
+            toUpload.append(PendingUpload(identity: record.identity, attachment: a))
+        }
         counts.add(record)
     }
 
@@ -196,6 +204,12 @@ final class Ledger {
         try handle.synchronize()
         try handle.close()
     }
+}
+
+/// An attachment decided `upload`, with the message it belongs to.
+struct PendingUpload: Sendable, Equatable {
+    let identity: String
+    let attachment: LedgerAttachment
 }
 
 /// Decides the attachments of one message. Pure: the same message and settings, the same result.
@@ -249,6 +263,7 @@ struct AttachmentDecider {
             else if AttachmentSafety.isRisky(filename: filename, mimeType: info.mimeType) { attachment.reason = .risky }
             else if !extensions.contains(ext) { attachment.reason = .type }
             else if bytes.count < settings.minimumBytes(forExtension: ext) { attachment.reason = .small }
+            else if PaperlessContent.matches(extension: ext, data: bytes) == false { attachment.reason = .content }
             else if !message.matchesRule { attachment.reason = .rule }
             else if uploaded.contains(sha) { attachment.reason = .duplicate }
             else {
@@ -290,6 +305,20 @@ struct PaperlessDryRun {
     }
 
     func run(layout: ArchiveLayout, now: Date = Date()) throws -> (pass: LedgerCounts, totals: LedgerCounts) {
+        let result = try decide(layout: layout, now: now)
+        return (result.pass, result.totals)
+    }
+
+    /// One pass's result: counts, and for the upload what is decided `upload` and the messages
+    /// the archive lists now (trashed ones are not among them).
+    struct Pass {
+        var pass: LedgerCounts
+        var totals: LedgerCounts
+        var toUpload: [PendingUpload]
+        var messages: [String: AttachmentMessage]
+    }
+
+    func decide(layout: ArchiveLayout, now: Date = Date()) throws -> Pass {
         try FileManager.default.createDirectory(at: URL(fileURLWithPath: settings.ledgerDirectory), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let ledger = try Ledger(url: ledgerURL)
@@ -321,7 +350,8 @@ struct PaperlessDryRun {
             }
         }
         try ledger.append(batch)
-        return (pass, ledger.totals)
+        return Pass(pass: pass, totals: ledger.totals, toUpload: ledger.toUpload,
+                    messages: Dictionary(messages.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first }))
     }
 
     private func with(_ record: LedgerRecord, _ change: (inout LedgerRecord) -> Void) -> LedgerRecord {

@@ -24,6 +24,8 @@ public struct ServerStatus: Codable, Sendable, Equatable {
         public var pass: LedgerCounts?
         /// Everything in the ledger.
         public var totals: LedgerCounts?
+        /// Mode upload: what Paperless made of the files handed over (ADR-0019).
+        public var uploads: UploadCounts?
     }
 
     public struct AccountStatus: Codable, Sendable, Equatable {
@@ -101,13 +103,16 @@ public struct ServerStatus: Codable, Sendable, Equatable {
 
     /// Like accounts: an export that failed keeps its last success and its last counts.
     mutating func recordExport(_ person: String, mode: String, ledger: String, at time: Date,
-                               counts: (pass: LedgerCounts, totals: LedgerCounts)? = nil, error: String? = nil) {
+                               counts: (pass: LedgerCounts, totals: LedgerCounts)? = nil, uploads: UploadCounts? = nil,
+                               error: String? = nil) {
         var entry = exports?[person] ?? ExportStatus(mode: mode, lastAttempt: time)
         entry.mode = mode
         entry.ledger = ledger
         entry.lastAttempt = time
         entry.running = nil
         entry.error = error
+        if let uploads { entry.uploads = uploads }
+        if mode != "upload" { entry.uploads = nil }
         if let counts, error == nil {
             entry.lastSuccess = time
             entry.pass = counts.pass

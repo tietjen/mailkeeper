@@ -39,13 +39,15 @@ public struct MailWebView: Sendable {
     let timeZone: TimeZone
     let log: @Sendable (String) -> Void
     let proxySecretDigest: [UInt8]
+    /// Person and SHA-256 of an attachment → the address of its Paperless document, if any (ADR-0019).
+    let paperlessLink: (@Sendable (String, String) -> String?)?
 
     /// `users`: LLDAP name → person (the mcp section's map). `host`: the public name, without a
     /// port (`mail.dev.paranoidsecurity.de`). `userHeader`: where the proxy puts the LLDAP name.
     /// `proxySecret`: what the proxy sends as the Basic password (at least 32 characters).
     public init(archives: ArchiveAccess, users: [String: String], host: String,
                 userHeader: String = "X-Forwarded-Preferred-Username", proxySecret: String, timeZone: TimeZone,
-                log: @escaping @Sendable (String) -> Void) throws {
+                log: @escaping @Sendable (String) -> Void, paperlessLink: (@Sendable (String, String) -> String?)? = nil) throws {
         guard proxySecret.count >= 32, !proxySecret.contains(where: { $0.isWhitespace || $0 == ":" }) else {
             throw Refusal("misconfigured", "the proxy secret must be at least 32 characters, without spaces or colons")
         }
@@ -56,6 +58,7 @@ public struct MailWebView: Sendable {
         self.userHeader = userHeader.lowercased()
         self.timeZone = timeZone
         self.log = log
+        self.paperlessLink = paperlessLink
     }
 
     /// The path of a mail's view: `/m/<base64url of the identity>`. Not percent-encoding:
@@ -239,6 +242,10 @@ public struct MailWebView: Sendable {
                 let risky = AttachmentSafety.isRisky(filename: name, mimeType: a.mimeType)
                 html += "<li><a href=\"\(base)/a/\(i)\" download>\(Self.escape(name))</a> <span>\(Self.escape(f.size(a.size))) · \(Self.escape(a.mimeType))"
                     + (a.isInline ? " · Bild aus dem Text" : "") + "</span>"
+                if let paperlessLink, let data = p.data(of: a), let link = paperlessLink(person, sha256Hex(data)) {
+                    // the address comes from the configuration and a number — no mail content in it
+                    html += " · <a href=\"\(Self.escape(link))\" target=\"_blank\" rel=\"noopener noreferrer\">in Paperless</a>"
+                }
                 if risky { html += " <strong class=\"warn\">Vorsicht: aktiver Inhalt — nur öffnen, wenn du die Mail erwartet hast</strong>" }
                 html += "</li>"
             }

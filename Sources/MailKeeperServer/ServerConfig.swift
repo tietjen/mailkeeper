@@ -153,9 +153,13 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
             throw ConfigError("\(person.id): paperless mapping without the paperless section")
         }
         try mcp?.validate(people: people.map(\.id))
+        if mcp?.web?.paperlessURL != nil, paperless == nil {
+            throw ConfigError("mcp.web: paperlessURL needs the paperless section (its upload record names the documents)")
+        }
         // The status file, the secrets, the ledgers and the connector's keys do not belong into anyone's archive.
         for (what, file) in [("statusFile", statusFile), ("secretsDirectory", secretsDirectory)]
-            + (paperless.map { [("paperless.ledgerDirectory", $0.ledgerDirectory)] } ?? []) + (mcp?.files ?? []) {
+            + (paperless.map { [("paperless.ledgerDirectory", $0.ledgerDirectory)] } ?? [])
+            + (paperless?.upload.map { [("paperless.upload.tokenFile", $0.tokenFile)] } ?? []) + (mcp?.files ?? []) {
             let path = Self.components(file)
             if let a = archives.first(where: { Self.isInside(path, $0.path) || path == $0.path }) {
                 throw ConfigError("\(what) lies inside the archive of \(a.person)")

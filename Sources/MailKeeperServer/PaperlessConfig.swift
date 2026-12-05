@@ -7,6 +7,8 @@ public struct PaperlessExport: Decodable, Sendable, Equatable {
     public enum Mode: String, Sendable, Equatable {
         /// Decide and write it down, upload nothing (mailkeeper-server Phase 2).
         case dryRun
+        /// Decide, write it down, and hand what is decided `upload` to Paperless (Phase 4, ADR-0019).
+        case upload
     }
 
     public static let defaultMaxMessageBytes = 64 << 20
@@ -35,14 +37,16 @@ public struct PaperlessExport: Decodable, Sendable, Equatable {
     /// Larger messages are not read (noted in the ledger): parsing holds a message two or three
     /// times in memory, and one that kills the process would be tried again every run.
     public var maxMessageBytes: Int
+    /// Where and how to upload — required with `mode` upload, refused without it (ADR-0019).
+    public var upload: PaperlessUpload?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case mode, ledgerDirectory, rule, since, timeZone, extensions, minBytes, minImageBytes, maxMessageBytes
+        case mode, ledgerDirectory, rule, since, timeZone, extensions, minBytes, minImageBytes, maxMessageBytes, upload
     }
 
     public init(mode: Mode = .dryRun, ledgerDirectory: String, rule: String? = nil, since: String? = nil,
                 timeZone: String = "UTC", extensions: [String], minBytes: Int, minImageBytes: Int? = nil,
-                maxMessageBytes: Int = defaultMaxMessageBytes) {
+                maxMessageBytes: Int = defaultMaxMessageBytes, upload: PaperlessUpload? = nil) {
         self.mode = mode
         self.ledgerDirectory = ledgerDirectory
         self.rule = rule
@@ -52,14 +56,15 @@ public struct PaperlessExport: Decodable, Sendable, Equatable {
         self.minBytes = minBytes
         self.minImageBytes = minImageBytes
         self.maxMessageBytes = maxMessageBytes
+        self.upload = upload
     }
 
     public init(from decoder: Decoder) throws {
         try requireKnownKeys(decoder, CodingKeys.self, in: "paperless")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let raw = try c.decode(String.self, forKey: .mode)
-        // Uploading comes later (Phase 4); until then a typo must not look like a mode.
-        guard let mode = Mode(rawValue: raw) else { throw ConfigError("paperless: mode must be \"dryRun\" (uploading is not built yet)") }
+        // A typo must not look like a mode.
+        guard let mode = Mode(rawValue: raw) else { throw ConfigError("paperless: mode must be \"dryRun\" or \"upload\"") }
         self.init(mode: mode,
                   ledgerDirectory: try c.decode(String.self, forKey: .ledgerDirectory),
                   rule: try c.decodeIfPresent(String.self, forKey: .rule),
@@ -68,7 +73,8 @@ public struct PaperlessExport: Decodable, Sendable, Equatable {
                   extensions: try c.decode([String].self, forKey: .extensions),
                   minBytes: try c.decode(Int.self, forKey: .minBytes),
                   minImageBytes: try c.decodeIfPresent(Int.self, forKey: .minImageBytes),
-                  maxMessageBytes: try c.decodeIfPresent(Int.self, forKey: .maxMessageBytes) ?? Self.defaultMaxMessageBytes)
+                  maxMessageBytes: try c.decodeIfPresent(Int.self, forKey: .maxMessageBytes) ?? Self.defaultMaxMessageBytes,
+                  upload: try c.decodeIfPresent(PaperlessUpload.self, forKey: .upload))
     }
 
     /// Extensions `minImageBytes` applies to — by name, like the list itself, so a ledger can be
@@ -109,7 +115,8 @@ public struct PaperlessExport: Decodable, Sendable, Equatable {
     /// message again — the old one stays as it was, a record of the old setting.
     public func fingerprint(for person: PaperlessPerson) -> String {
         struct Canonical: Encodable {
-            var v = 1
+            // 2: the content check (ADR-0019) — it decides differently, so a new ledger
+            var v = 2
             var rule: String?, since: String?, timeZone: String, extensions: [String], minBytes: Int, maxMessageBytes: Int
             // nil is left out of the JSON, so settings without an image threshold keep their ledger
             var minImageBytes: Int?, imageExtensions: [String]?
@@ -184,6 +191,15 @@ public struct PaperlessExport: Decodable, Sendable, Equatable {
         guard minBytes >= 0 else { throw ConfigError("paperless: minBytes must not be negative") }
         if let minImageBytes, minImageBytes < 0 { throw ConfigError("paperless: minImageBytes must not be negative") }
         guard maxMessageBytes >= 1 << 20 else { throw ConfigError("paperless: maxMessageBytes must be at least 1 MiB") }
+        switch (mode, upload) {
+        case (.upload, nil): throw ConfigError("paperless: mode upload needs the upload section")
+        case (.dryRun, .some): throw ConfigError("paperless: upload section with mode dryRun — set mode upload or leave the section out")
+        case (.upload, let upload?):
+            try upload.validate()
+            // Uploading from the whole history at once is not what anyone means by switching on.
+            guard since != nil else { throw ConfigError("paperless: mode upload needs since (the first day to hand over)") }
+        default: break
+        }
     }
 }
 
@@ -214,5 +230,82 @@ public struct PaperlessPerson: Decodable, Sendable, Equatable {
         guard !tags.isEmpty, tags.allSatisfy(usable) else { throw ConfigError("\(person): paperless tags must be non-empty names") }
         guard Set(tags).count == tags.count else { throw ConfigError("\(person): a paperless tag appears twice") }
         if let storagePath, !usable(storagePath) { throw ConfigError("\(person): paperless storagePath is empty") }
+    }
+}
+
+/// Where the attachments go (ADR-0019). Generic: the deployment names the server, the token and
+/// the field; the person model (`PaperlessPerson`) names tags, owner and storage path.
+public struct PaperlessUpload: Decodable, Sendable, Equatable {
+    public static let defaultMaxPerPass = 50
+    public static let defaultTaskWaitSeconds = 300
+
+    /// The API's base, e.g. `http://paperless.paperless.svc.cluster.local:8000` — no path, no
+    /// query, no user in it.
+    public var url: String
+    /// The API token of the upload user (one line). That user needs to add documents and
+    /// correspondents, to see tags, storage paths, custom fields and users, and to change the
+    /// documents it owns — it hands each one to the person's owner right after.
+    public var tokenFile: String
+    /// A custom field of type URL that gets the link to the mail (`sourceMailHost`). Absent: no field.
+    public var sourceMailField: String?
+    /// The web view's host (ADR-0018): the field's link is `https://<host>/m/<id>`.
+    public var sourceMailHost: String?
+    /// Uploads per pass at most; the rest waits for the next run. One upload at a time.
+    public var maxPerPass: Int
+    /// How long to wait for Paperless to finish one upload before moving on; the task is looked
+    /// at again next pass.
+    public var taskWaitSeconds: Int
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case url, tokenFile, sourceMailField, sourceMailHost, maxPerPass, taskWaitSeconds }
+
+    public init(url: String, tokenFile: String, sourceMailField: String? = nil, sourceMailHost: String? = nil,
+                maxPerPass: Int = defaultMaxPerPass, taskWaitSeconds: Int = defaultTaskWaitSeconds) {
+        self.url = url
+        self.tokenFile = tokenFile
+        self.sourceMailField = sourceMailField
+        self.sourceMailHost = sourceMailHost
+        self.maxPerPass = maxPerPass
+        self.taskWaitSeconds = taskWaitSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        try requireKnownKeys(decoder, CodingKeys.self, in: "paperless.upload")
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(url: try c.decode(String.self, forKey: .url), tokenFile: try c.decode(String.self, forKey: .tokenFile),
+                  sourceMailField: try c.decodeIfPresent(String.self, forKey: .sourceMailField),
+                  sourceMailHost: try c.decodeIfPresent(String.self, forKey: .sourceMailHost),
+                  maxPerPass: try c.decodeIfPresent(Int.self, forKey: .maxPerPass) ?? Self.defaultMaxPerPass,
+                  taskWaitSeconds: try c.decodeIfPresent(Int.self, forKey: .taskWaitSeconds) ?? Self.defaultTaskWaitSeconds)
+    }
+
+    /// The base URL, checked.
+    public var baseURL: URL? {
+        guard let u = URLComponents(string: url), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = u.host, !host.isEmpty, u.user == nil, u.password == nil, u.query == nil, u.fragment == nil,
+              u.path.isEmpty || u.path == "/" else { return nil }
+        var clean = u
+        clean.path = ""
+        return clean.url
+    }
+
+    func validate() throws {
+        guard baseURL != nil else {
+            throw ConfigError("paperless.upload: url must be http(s)://host[:port] without path, query or user")
+        }
+        guard tokenFile.hasPrefix("/") else { throw ConfigError("paperless.upload: tokenFile must be an absolute path") }
+        switch (sourceMailField, sourceMailHost) {
+        case (nil, nil): break
+        case (let field?, let host?):
+            guard !field.trimmingCharacters(in: .whitespaces).isEmpty, !field.contains(where: \.isNewline) else {
+                throw ConfigError("paperless.upload: sourceMailField is empty")
+            }
+            guard host.range(of: #"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"#,
+                             options: .regularExpression) != nil else {
+                throw ConfigError("paperless.upload: sourceMailHost must be a lower-case DNS name without port")
+            }
+        default: throw ConfigError("paperless.upload: sourceMailField and sourceMailHost go together")
+        }
+        guard (1...1000).contains(maxPerPass) else { throw ConfigError("paperless.upload: maxPerPass must be 1–1000") }
+        guard (10...3600).contains(taskWaitSeconds) else { throw ConfigError("paperless.upload: taskWaitSeconds must be 10–3600") }
     }
 }

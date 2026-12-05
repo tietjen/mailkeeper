@@ -48,6 +48,7 @@ do {
 let accountCount = config.people.reduce(0) { $0 + $1.accounts.count }
 let exportNote = config.paperless.map { p in
     ", Paperless \(p.mode.rawValue) für " + config.people.filter { $0.paperless != nil }.map(\.id).joined(separator: ", ")
+        + (p.upload.map { u in " ab \(p.since ?? "?") nach \(u.baseURL?.host ?? "?")" + (u.sourceMailField.map { ", Feld \"\($0)\"" } ?? "") } ?? "")
 } ?? ""
 
 switch args.first {
