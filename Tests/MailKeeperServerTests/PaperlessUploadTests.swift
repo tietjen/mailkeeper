@@ -55,6 +55,14 @@ final class FakePaperless: URLProtocol, @unchecked Sendable {
         var refuseUploadsWith: Int?
         var failOwner = false
         var failTaskWith: String?
+        /// The upload goes through but its answer is lost (a 502 after the fact).
+        var loseUploadAnswer = false
+        var ownerStatus: Int?            // answer PATCH owner with this status
+        var correspondentStatus: Int?    // answer POST correspondents with this status
+        var trash: Set<Int> = []
+        /// The upload user's id: documents it owns are the ones it sees.
+        let uploader = 9
+        var fieldValues: [Int: [Int: String]] = [:]
     }
 
     static let lock = NSLock()
@@ -123,6 +131,7 @@ final class FakePaperless: URLProtocol, @unchecked Sendable {
             return (200, list(s.fields.filter { $0.key.lowercased() == wanted.lowercased() }
                 .map { ["id": $0.value.0, "name": $0.key, "data_type": $0.value.1] }))
         case ("POST", "/api/correspondents/"):
+            if let status = s.correspondentStatus { return (status, ["name": ["too long"]]) }
             let object = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any] ?? [:]
             let id = 100 + s.correspondents.count
             s.correspondents[object["name"] as? String ?? "?"] = id
@@ -138,15 +147,21 @@ final class FakePaperless: URLProtocol, @unchecked Sendable {
                 result = ["error_message": failure]
                 status = "failure"
             } else if let existing = s.checksums[sha] {
-                result = ["duplicate_of": existing, "duplicate_in_trash": false]
+                result = ["duplicate_of": existing, "duplicate_in_trash": s.trash.contains(existing)]
                 status = "failure"
             } else {
                 let id = s.nextDocument
                 s.nextDocument += 1
                 s.checksums[sha] = id
+                s.owners[id] = s.uploader
+                let fields = multipart(call.body).fields["custom_fields"]?.first.flatMap {
+                    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String]
+                } ?? [:]
+                s.fieldValues[id] = Dictionary(uniqueKeysWithValues: fields.compactMap { k, v in Int(k).map { ($0, v) } })
                 result = ["document_id": id]
             }
             s.tasks[task] = ["task_id": task, "status": status, "result_data": result]
+            if s.loseUploadAnswer { return (502, ["detail": "bad gateway"]) }
             return (200, task)
         case ("GET", "/api/tasks/"):
             let id = call.query["task_id"] ?? ""
@@ -156,8 +171,15 @@ final class FakePaperless: URLProtocol, @unchecked Sendable {
             if polled < s.pendingPolls { task["status"] = "started"; task["result_data"] = NSNull() }
             return (200, list([task]))
         default:
+            if call.method == "GET", call.path.hasPrefix("/api/documents/") {
+                let id = Int(call.path.split(separator: "/").last ?? "") ?? -1
+                guard s.owners[id] == s.uploader else { return (404, ["detail": "No Document matches the given query."]) }
+                let fields = (s.fieldValues[id] ?? [:]).map { ["field": $0.key, "value": $0.value] as [String: Any] }
+                return (200, ["id": id, "owner": s.owners[id] as Any, "custom_fields": fields])
+            }
             if call.method == "PATCH", call.path.hasPrefix("/api/documents/") {
                 if s.failOwner { return (500, ["detail": "boom"]) }
+                if let status = s.ownerStatus { return (status, ["detail": "Not found."]) }
                 let id = Int(call.path.split(separator: "/").last ?? "") ?? -1
                 let object = (try? JSONSerialization.jsonObject(with: call.body)) as? [String: Any] ?? [:]
                 s.owners[id] = object["owner"] as? Int
@@ -261,6 +283,7 @@ struct PaperlessUploadTests {
 
         // both handed to the owner, after which the upload user no longer sees them
         #expect(FakePaperless.with { $0.owners } == [500: 3, 501: 3])
+        #expect(FakePaperless.with { $0.calls }.filter { $0.path == "/api/correspondents/" && $0.method == "POST" }.isEmpty)
         let records = try Self.records(s)
         #expect(records.map(\.state) == [.submitted, .created, .created, .submitted, .created, .created])
         #expect(records.filter { $0.owned == true }.compactMap(\.document).sorted() == [500, 501])
@@ -282,7 +305,7 @@ struct PaperlessUploadTests {
         let counts = try await Self.pass(s)
         #expect(counts.duplicate == 1 && counts.created == 0)
         #expect(try Self.records(s).last?.document == 42)
-        #expect(FakePaperless.with { $0.owners }.isEmpty)  // not ours: the owner stays
+        #expect(FakePaperless.with { $0.owners }.isEmpty)  // not ours: the owner stays (and it is not shown to us)
     }
 
     @Test func aRefusedFileIsWrittenDownAndTheRestGoesOn() async throws {
@@ -305,19 +328,22 @@ struct PaperlessUploadTests {
     @Test func aWrongTokenStopsThePassAndWritesNothing() async throws {
         FakePaperless.reset { $0.refuseToken = true }
         let s = try await Self.setup([(message(id: "<a6@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
-        await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        let error = await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
         #expect(try Self.records(s).isEmpty)
-        let text = "\(PaperlessError.refused(status: 401, path: "/api/tags/"))"
-        #expect(!text.contains("geheim"))
+        #expect(error.map { !"\($0)".contains("geheim") } == true)
     }
 
     @Test func unknownNamesStopThePassBeforeAnythingIsUploaded() async throws {
         FakePaperless.reset { $0.fields = ["Quell-Mail": (11, "string")] }
         let s = try await Self.setup([(message(id: "<a7@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
         await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        #expect(FakePaperless.with { $0.calls }.allSatisfy { $0.path != "/api/documents/post_document/" })
         FakePaperless.reset { $0.tags = ["jan": 14] }  // no tag "mail"
         await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
         #expect(FakePaperless.with { $0.calls }.allSatisfy { $0.path != "/api/documents/post_document/" })
+        FakePaperless.reset { $0.users = ["Admin": 3] }  // user names are case-sensitive
+        await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        #expect(try Self.records(s).isEmpty)
     }
 
     @Test func aTaskStillRunningIsSettledNextPass() async throws {
@@ -374,6 +400,118 @@ struct PaperlessUploadTests {
         let decided = try s.dryRun.decide(layout: s.layout)
         #expect(decided.toUpload.isEmpty)
         #expect(decided.pass.skipped["content"] == 1)
+    }
+
+    @Test func ourOwnDocumentFromALostAnswerIsHandedOverNotLeftAsADuplicate() async throws {
+        // review B1: Paperless took the file, the answer got lost — the next pass hands it over again
+        FakePaperless.reset { $0.loseUploadAnswer = true }
+        let s = try await Self.setup([(message(id: "<e1@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        #expect(try Self.records(s).isEmpty)
+        #expect(FakePaperless.with { $0.owners } == [500: 9])  // still the upload user's
+        FakePaperless.with { $0.loseUploadAnswer = false }
+        let counts = try await Self.pass(s)
+        #expect(counts.created == 1 && counts.duplicate == 0 && counts.unowned == 0)
+        #expect(FakePaperless.with { $0.owners } == [500: 3])
+        #expect(try Self.records(s).last.map { $0.state == .created && $0.document == 500 && $0.owned == true } == true)
+    }
+
+    @Test func aDuplicateInTheTrashIsNotLinked() async throws {
+        FakePaperless.reset { $0.checksums[sha256Hex(Self.pdf)] = 42; $0.trash = [42] }
+        let s = try await Self.setup([(message(id: "<e2@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        #expect(try await Self.pass(s).duplicate == 1)
+        #expect(PaperlessDocuments(directory: s.settings.ledgerDirectory).document(person: "jan", sha256: sha256Hex(Self.pdf)) == nil)
+    }
+
+    @Test func aNewSenderBecomesACorrespondentAndAnOddOneDoesNotStopTheExport() async throws {
+        FakePaperless.reset()
+        let long = String(repeating: "x", count: 130) + "@shop.test"
+        let s = try await Self.setup([
+            (message(id: "<f1@new.test>", from: "Neu <neu@new.test>", parts: [("A.pdf", "application/pdf", Self.pdf)]), "INBOX"),
+            (message(id: "<f2@long.test>", from: "<\(long)>", parts: [("B.docx", "application/octet-stream", Self.docx)]), "INBOX"),
+        ])
+        let counts = try await Self.pass(s)
+        #expect(counts.created == 2 && counts.failed == 0)
+        let posts = FakePaperless.with { $0.calls }.filter { $0.path == "/api/correspondents/" && $0.method == "POST" }
+        #expect(posts.count == 1)
+        let body = try #require(try JSONSerialization.jsonObject(with: posts[0].body) as? [String: Any])
+        #expect(body["name"] as? String == "neu@new.test" && body["owner"] is NSNull)
+        let uploads = FakePaperless.with { $0.calls }.filter { $0.path == "/api/documents/post_document/" }.map { FakePaperless.multipart($0.body) }
+        #expect(uploads.first { $0.fields["title"] == ["B"] }?.fields["correspondent"] == nil)  // too long: none
+        // Paperless refusing a correspondent: the file goes without one
+        FakePaperless.reset { $0.correspondentStatus = 400 }
+        let t = try await Self.setup([(message(id: "<f3@other.test>", from: "o@other.test", parts: [("C.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        #expect(try await Self.pass(t).created == 1)
+    }
+
+    @Test func aSubmissionPaperlessForgotIsHandedOverAgainAfterADay() async throws {
+        FakePaperless.reset()
+        let s = try await Self.setup([(message(id: "<g1@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        let decided = try s.dryRun.decide(layout: s.layout)
+        let item = try #require(decided.toUpload.first)
+        let store = try UploadStore(url: UploadStore.url(directory: s.settings.ledgerDirectory, person: "jan"))
+        try store.append(UploadRecord(sha256: item.attachment.sha256, identity: item.identity, filename: item.attachment.filename,
+                                      at: Date().addingTimeInterval(-3600), state: .submitted, task: "unbekannt-1234"))
+        #expect(try await Self.pass(s).waiting == 1)  // an hour old: still waited for
+        let old = try UploadStore(url: store.url)
+        try old.append(UploadRecord(sha256: item.attachment.sha256, identity: item.identity, filename: item.attachment.filename,
+                                    at: Date().addingTimeInterval(-2 * 86_400), state: .submitted, task: "unbekannt-1234"))
+        let counts = try await Self.pass(s)
+        #expect(counts.created == 1 && counts.waiting == 0)
+    }
+
+    @Test func aDocumentGoneBeforeTheHandoverIsFinalAndStopsNothing() async throws {
+        FakePaperless.reset { $0.ownerStatus = 404 }
+        let s = try await Self.setup([(message(id: "<h1@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        let counts = try await Self.pass(s)
+        #expect(counts.created == 1 && counts.unowned == 0)
+        #expect(try Self.records(s).last?.error?.contains("nicht mehr erreichbar") == true)
+        let patches = FakePaperless.with { $0.calls }.filter { $0.method == "PATCH" }.count
+        _ = try await Self.pass(s)
+        #expect(FakePaperless.with { $0.calls }.filter { $0.method == "PATCH" }.count == patches)  // not every run
+    }
+
+    @Test func threeRefusalsInARowStopThePass() async throws {
+        FakePaperless.reset { $0.refuseUploadsWith = 400 }
+        let s = try await Self.setup((0..<5).map { i in
+            (message(id: "<r\(i)@shop.test>", parts: [("R\(i).pdf", "application/pdf", typed("pdf", 5_000, seed: UInt8(60 + i)))]), "INBOX")
+        })
+        await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        #expect(try Self.records(s).filter { $0.state == .failed }.count == 2)
+        // a moment (429) is no verdict on the file: the pass stops, nothing is marked
+        FakePaperless.reset { $0.refuseUploadsWith = 429 }
+        let t = try await Self.setup([(message(id: "<q1@shop.test>", parts: [("Q.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        await #expect(throws: PaperlessError.self) { try await Self.pass(t) }
+        #expect(try Self.records(t).isEmpty)
+    }
+
+    @Test func aMissingCopyWaitsForTheNextPass() async throws {
+        FakePaperless.reset()
+        let s = try await Self.setup([(message(id: "<k1@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        let decided = try s.dryRun.decide(layout: s.layout)
+        let blob = try #require(decided.messages.values.first?.primaryBlob)
+        let path = s.layout.blobs.url(for: blob)
+        let moved = path.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: path, to: moved)
+        var uploader = PaperlessUploader(settings: s.settings, upload: Self.upload, person: Self.person, personID: "jan", client: Self.client())
+        uploader.pollInterval = .milliseconds(5)
+        let first = try await uploader.run(layout: s.layout, pending: decided.toUpload, messages: decided.messages)
+        #expect(first.queued == 1 && first.failed == 0)
+        #expect(try Self.records(s).isEmpty)
+        try FileManager.default.moveItem(at: moved, to: path)
+        #expect(try await Self.pass(s).created == 1)
+    }
+
+    @Test func titlesAndNamesAreCutTheWayDjangoCounts() {
+        let nfd = String(repeating: "a\u{0308}", count: 100)  // 100 graphemes, 200 code points in NFD
+        #expect(PaperlessUploader.title(nfd).unicodeScalars.count == 100)  // NFC: one code point each
+        #expect(PaperlessUploader.title(String(repeating: "x", count: 200)).unicodeScalars.count == 128)
+        #expect(PaperlessUploader.correspondentName("  a@b.test ") == "a@b.test")
+        #expect(PaperlessUploader.correspondentName("") == nil && PaperlessUploader.correspondentName(nil) == nil)
+        #expect(PaperlessUploader.correspondentName(String(repeating: "x", count: 129)) == nil)
+        #expect(PaperlessClient.quoted("a\"b\\c\r\nd.pdf") == "abcd.pdf")
+        #expect(PaperlessClient.token("application/pdf") == "application/pdf")
+        #expect(PaperlessClient.token("text/html\r\nX-Evil: 1") == "application/octet-stream")
     }
 
     @Test func theWebViewLearnsWhichDocumentHoldsAFile() async throws {

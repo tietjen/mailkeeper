@@ -36,6 +36,14 @@ struct PaperlessUploader {
         return Names(tags: tags, storagePath: path, owner: owner, field: field)
     }
 
+    /// A task Paperless does not finish (or no longer knows — a discarded task list, a lost
+    /// queue) is handed over again after this long; Paperless names the document if it has it.
+    static let staleSubmission: TimeInterval = 24 * 3600
+    /// Three files in a row refused for the same reason are no longer about the files (review S3).
+    static let systematicRefusals = 3
+    /// A pass ends after this long, whatever is left: the archive's lock is held meanwhile.
+    var passBudget: Duration = .seconds(1800)
+
     /// One pass. Throws when Paperless cannot be reached or refuses the token — nothing more
     /// happens then, the next run carries on where this one stopped.
     func run(layout: ArchiveLayout, pending: [PendingUpload], messages: [String: AttachmentMessage],
@@ -43,9 +51,16 @@ struct PaperlessUploader {
         try FileManager.default.createDirectory(at: URL(fileURLWithPath: settings.ledgerDirectory), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let store = try UploadStore(url: UploadStore.url(directory: settings.ledgerDirectory, person: personID))
-        let queue = pending.filter { store.latest[$0.attachment.sha256] == nil && messages[$0.identity] != nil }
+        let deadline = ContinuousClock.now.advanced(by: passBudget)
+        func queue() -> [PendingUpload] {
+            pending.filter { item in
+                guard messages[item.identity] != nil else { return false }
+                guard let record = store.latest[item.attachment.sha256] else { return true }
+                return record.state == .submitted && now().timeIntervalSince(record.at) > Self.staleSubmission
+            }
+        }
         let open = store.latest.values.filter { $0.state == .submitted || ($0.state == .created && $0.owned != true) }
-        guard !queue.isEmpty || !open.isEmpty else { return counts(store, queued: 0) }
+        guard !queue().isEmpty || !open.isEmpty else { return counts(store, queued: 0) }
 
         let names = try await resolve()
         // Earlier passes first: tasks Paperless finished since, documents not yet handed over.
@@ -57,36 +72,50 @@ struct PaperlessUploader {
             }
         }
 
-        var correspondents: [String: Int] = [:]
-        var done = 0
-        for item in queue {
-            guard done < upload.maxPerPass, let message = messages[item.identity] else { break }
-            done += 1
+        var correspondents: [String: Int?] = [:]
+        var done = 0, refusals: (status: String, count: Int) = ("", 0)
+        for item in queue() {
+            guard done < upload.maxPerPass, ContinuousClock.now < deadline, let message = messages[item.identity] else { break }
             let a = item.attachment
             var record = UploadRecord(sha256: a.sha256, identity: item.identity, filename: a.filename, at: now(), state: .failed)
-            guard let file = try extract(item, message: message, layout: layout) else {
+            let file: Data
+            switch extract(item, message: message, layout: layout) {
+            case .found(let data): file = data
+            case .later: continue  // the copy is missing, damaged or unreadable now: next pass (review S5)
+            case .gone:
                 record.error = "Anhang in der Mail nicht wiedergefunden"
                 try store.append(record)
                 continue
             }
+            done += 1
             let doc = a.paperless ?? PaperlessDocument(title: a.filename, created: "", owner: person.owner, tags: person.tags)
             var correspondent: Int?
-            if let name = doc.correspondent {
+            if let name = Self.correspondentName(doc.correspondent) {
                 if let known = correspondents[name] { correspondent = known } else {
-                    correspondent = try await client.correspondent(named: name)
+                    // One sender's odd address must not stop the export: without correspondent then (review B2).
+                    do { correspondent = try await client.correspondent(named: name) } catch let error as PaperlessError
+                        where error.concernsThisFile || { if case .unknown = error { return true } else { return false } }() {
+                        correspondent = nil
+                    }
                     correspondents[name] = correspondent
                 }
             }
             var fields: [Int: String] = [:]
             if let field = names.field, let host = upload.sourceMailHost { fields[field] = Self.mailLink(host: host, identity: item.identity) }
-            let request = PaperlessClient.Upload(data: file, filename: a.filename, mime: a.mime, title: String(doc.title.prefix(128)),
+            let request = PaperlessClient.Upload(data: file, filename: a.filename, mime: a.mime, title: Self.title(doc.title),
                                                  created: doc.created, tags: names.tags, storagePath: names.storagePath,
                                                  correspondent: correspondent, fields: fields)
             let task: String
             do {
                 task = try await client.upload(request)
+                refusals = ("", 0)
             } catch let error as PaperlessError where error.concernsThisFile {
-                record.error = error.description
+                let kind = error.description
+                refusals = refusals.status == kind ? (kind, refusals.count + 1) : (kind, 1)
+                if refusals.count >= Self.systematicRefusals {
+                    throw PaperlessError.unexpected("\(refusals.count) Dateien in Folge abgelehnt (\(kind)) — Anfrage oder Rechte prüfen")
+                }
+                record.error = error.recordText
                 try store.append(record)
                 continue
             }
@@ -98,7 +127,26 @@ struct PaperlessUploader {
             // Paperless' queue is backed up: the rest waits for the next pass.
             if result == .waiting { break }
         }
-        return counts(store, queued: pending.filter { store.latest[$0.attachment.sha256] == nil && messages[$0.identity] != nil }.count)
+        return counts(store, queued: queue().count)
+    }
+
+    /// The sender's address as a correspondent's name: trimmed, at most 128 characters as Django
+    /// counts them (code points), none if empty or longer.
+    static func correspondentName(_ raw: String?) -> String? {
+        guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+              name.unicodeScalars.count <= 128, !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            return nil
+        }
+        return name
+    }
+
+    /// The title, NFC, at most 128 code points (Django's max_length), not graphemes (review nit).
+    static func title(_ raw: String) -> String {
+        let nfc = raw.precomposedStringWithCanonicalMapping
+        guard nfc.unicodeScalars.count > 128 else { return nfc }
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: nfc.unicodeScalars.prefix(128))
+        return String(view)
     }
 
     /// Polls the task until it is done or `taskWaitSeconds` have passed.
@@ -123,9 +171,22 @@ struct PaperlessUploader {
             record.owned = false
             try store.append(record)
             try await handOver(record, document: document, store: store, names: names, now: now)
-        case .duplicate(let document):
+        case .duplicate(let document, let inTrash):
+            // Ours from an earlier try whose answer got lost? Then it still belongs to the upload
+            // user and must go to the owner (review B1). Ours = the upload user sees it and it
+            // carries this mail's link; anything else is a document Paperless already had.
+            if !inTrash, let link = names.field.flatMap({ f in upload.sourceMailHost.map { (f, Self.mailLink(host: $0, identity: record.identity)) } }),
+               let seen = try await client.document(document), seen.urls[link.0] == link.1 {
+                record.state = .created
+                record.document = document
+                record.owned = seen.owner == names.owner
+                try store.append(record)
+                if seen.owner != names.owner { try await handOver(record, document: document, store: store, names: names, now: now) }
+                return
+            }
             record.state = .duplicate
             record.document = document
+            if inTrash { record.error = "Paperless hat die Datei im Papierkorb" }
             try store.append(record)
         case .failed(let text):
             record.state = .failed
@@ -135,35 +196,44 @@ struct PaperlessUploader {
     }
 
     /// The document goes to the person's owner. If that fails it stays with the upload user —
-    /// visible only to it and to superusers — and the next pass tries again.
+    /// visible only to it and to superusers — and the next pass tries again. Gone or out of reach
+    /// (deleted; or handed over before and the answer lost) is final (review S2).
     private func handOver(_ created: UploadRecord, document: Int, store: UploadStore, names: Names, now: () -> Date) async throws {
         var record = created
         record.at = now()
         do {
             try await client.setOwner(document: document, owner: names.owner)
+            record.error = nil
+        } catch let error as PaperlessError where error.concernsThisDocument {
+            record.error = "Übergabe: Dokument nicht mehr erreichbar (\(error.description))"
         } catch let error as PaperlessError where error.concernsThisFile {
-            // This document only (deleted meanwhile, say): noted once, tried again next pass.
+            // This document only: noted once, tried again next pass.
             guard created.error != error.description else { return }
             record.error = error.description
             try store.append(record)
             return
         }
         record.owned = true
-        record.error = nil
         try store.append(record)
     }
 
-    /// The attachment's bytes from the stored message, matched by checksum — nil if the message
-    /// no longer has a part with these bytes.
-    func extract(_ item: PendingUpload, message: AttachmentMessage, layout: ArchiveLayout) throws -> Data? {
-        guard layout.blobs.contains(message.primaryBlob) else { return nil }
-        let raw = try layout.blobs.read(message.primaryBlob)
-        guard sha256Hex(raw) == message.primaryBlob else { return nil }
+    enum Extracted {
+        case found(Data)
+        /// Not now: the copy is missing, damaged or unreadable — maybe back next pass.
+        case later
+        /// The copy is intact but has no part with these bytes.
+        case gone
+    }
+
+    /// The attachment's bytes from the stored message, matched by checksum.
+    func extract(_ item: PendingUpload, message: AttachmentMessage, layout: ArchiveLayout) -> Extracted {
+        guard layout.blobs.contains(message.primaryBlob), let raw = try? layout.blobs.read(message.primaryBlob),
+              sha256Hex(raw) == message.primaryBlob else { return .later }
         let parsed = MIMEParser.parse(raw)
         for info in parsed.attachments {
-            if let data = parsed.data(of: info), sha256Hex(data) == item.attachment.sha256 { return data }
+            if let data = parsed.data(of: info), sha256Hex(data) == item.attachment.sha256 { return .found(data) }
         }
-        return nil
+        return .gone
     }
 
     private func counts(_ store: UploadStore, queued: Int) -> UploadCounts {

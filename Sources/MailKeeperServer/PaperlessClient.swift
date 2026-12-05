@@ -18,17 +18,34 @@ public enum PaperlessError: Error, CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
         case .refused(let status, let path): return "Paperless lehnt ab (HTTP \(status)) bei \(path) — Token oder Rechte des Upload-Benutzers"
-        case .http(let status, let path, let detail): return "Paperless HTTP \(status) bei \(path): \(detail)"
+        // the server's text stays out of log and status (it may quote titles); `recordText` has it
+        case .http(let status, let path, _): return "Paperless HTTP \(status) bei \(path)"
         case .transport(let text): return "Paperless nicht erreichbar: \(text)"
         case .unexpected(let text): return "Paperless-Antwort unerwartet: \(text)"
         case .unknown(let what): return "in Paperless nicht gefunden: \(what)"
         }
     }
 
-    /// The request was wrong for this one file; the next file may well go through.
+    /// For the upload record (same volume as the archive): with the server's text.
+    var recordText: String {
+        if case .http(let status, let path, let detail) = self { return "Paperless HTTP \(status) bei \(path): \(detail)" }
+        return description
+    }
+
+    /// The request was wrong for this one file; the next file may well go through. Only codes
+    /// that say so — 408, 409, 423, 429 … are moments, not verdicts (review S3).
     var concernsThisFile: Bool {
-        if case .http(let status, _, _) = self { return (400..<500).contains(status) }
+        if case .http(let status, _, _) = self { return [400, 413, 415, 422].contains(status) }
         return false
+    }
+
+    /// This one document is gone or out of reach (deleted, or no longer ours after a handover
+    /// whose answer was lost) — not the token (401), not the server (review S2).
+    var concernsThisDocument: Bool {
+        switch self {
+        case .http(404, _, _), .refused(403, _): return true
+        default: return false
+        }
     }
 }
 
@@ -36,12 +53,12 @@ public enum PaperlessError: Error, CustomStringConvertible, Equatable {
 public enum PaperlessTaskResult: Sendable, Equatable {
     case waiting
     case created(document: Int)
-    case duplicate(document: Int)
+    case duplicate(document: Int, inTrash: Bool)
     case failed(String)
 }
 
 /// The few calls the upload needs (Paperless REST API, version 10). No cookies, no cache, no
-/// redirects — a redirect would carry the token elsewhere — bounded time and answer size.
+/// redirects — a redirect would carry the token elsewhere — bounded time.
 public struct PaperlessClient: Sendable {
     let base: URL
     let token: String
@@ -57,6 +74,8 @@ public struct PaperlessClient: Sendable {
     }
 
     /// `protocolClasses` only for tests.
+    /// No cookies, no cache, no redirects; answers are small JSON (the size check after the fact
+    /// keeps garbage out of parsing, it is no memory limit).
     public init(base: URL, token: String, timeout: TimeInterval = 120, protocolClasses: [AnyClass]? = nil) {
         self.base = base
         self.token = token
@@ -80,7 +99,13 @@ public struct PaperlessClient: Sendable {
     public func storagePath(named name: String) async throws -> Int {
         try await id(in: "storage_paths", field: "name", value: name, what: "Ablagepfad")
     }
-    public func user(named name: String) async throws -> Int { try await id(in: "users", field: "username", value: name, what: "Benutzer") }
+    /// Exact spelling only: Django's user names are case-sensitive, `Jan` is not `jan`.
+    public func user(named name: String) async throws -> Int {
+        guard let hit = try await find(in: "users", field: "username", value: name, exactOnly: true), let id = hit["id"] as? Int else {
+            throw PaperlessError.unknown("Benutzer \"\(name)\"")
+        }
+        return id
+    }
 
     /// A custom field's id; it must be of type URL.
     public func urlField(named name: String) async throws -> Int {
@@ -138,7 +163,9 @@ public struct PaperlessClient: Sendable {
             let json = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
             field("custom_fields", String(decoding: json, as: UTF8.self))
         }
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"document\"; filename=\"\(Self.quoted(u.filename))\"\r\nContent-Type: \(Self.token(u.mime))\r\n\r\n".utf8))
+        let quotedName = Self.quoted(u.filename)
+        let filename = quotedName.isEmpty ? "Anhang" : quotedName  // an empty name is no file to Django
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"document\"; filename=\"\(filename)\"\r\nContent-Type: \(Self.token(u.mime))\r\n\r\n".utf8))
         body.append(u.data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let answer = try await send("POST", "/api/documents/post_document/", body: body, type: "multipart/form-data; boundary=\(boundary)")
@@ -160,7 +187,9 @@ public struct PaperlessClient: Sendable {
         guard let task = results.first(where: { ($0["task_id"] as? String) == id }) else { return .waiting }
         let status = (task["status"] as? String ?? "").lowercased()
         let data = task["result_data"] as? [String: Any] ?? [:]
-        if let duplicate = data["duplicate_of"] as? Int { return .duplicate(document: duplicate) }
+        if let duplicate = data["duplicate_of"] as? Int {
+            return .duplicate(document: duplicate, inTrash: data["duplicate_in_trash"] as? Bool ?? false)
+        }
         switch status {
         case "success":
             if let document = data["document_id"] as? Int { return .created(document: document) }
@@ -171,6 +200,25 @@ public struct PaperlessClient: Sendable {
         default:
             return .waiting
         }
+    }
+
+    /// A document as far as the upload needs it — owner and its URL fields. Nil when the upload
+    /// user does not see it (404): then it is not one of ours.
+    public func document(_ id: Int) async throws -> (owner: Int?, urls: [Int: String])? {
+        let answer: Data
+        do {
+            answer = try await send("GET", "/api/documents/\(id)/", query: [URLQueryItem(name: "fields", value: "id,owner,custom_fields")])
+        } catch let error as PaperlessError where error.concernsThisDocument {
+            return nil
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
+            throw PaperlessError.unexpected("documents ohne Objekt")
+        }
+        var urls: [Int: String] = [:]
+        for entry in object["custom_fields"] as? [[String: Any]] ?? [] {
+            if let field = entry["field"] as? Int, let value = entry["value"] as? String { urls[field] = value }
+        }
+        return (object["owner"] as? Int, urls)
     }
 
     /// Hands a document to its owner. The upload user owns it until then; afterwards it no longer
@@ -198,7 +246,7 @@ public struct PaperlessClient: Sendable {
     /// The object whose `field` is exactly `value`. `__iexact` finds it regardless of case;
     /// then the exact spelling wins, and two with the same spelling (names are unique per owner)
     /// are an error rather than a guess.
-    private func find(in collection: String, field: String, value: String) async throws -> [String: Any]? {
+    private func find(in collection: String, field: String, value: String, exactOnly: Bool = false) async throws -> [String: Any]? {
         let answer = try await send("GET", "/api/\(collection)/", query: [URLQueryItem(name: "\(field)__iexact", value: value),
                                                                         URLQueryItem(name: "page_size", value: "25")])
         guard let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any],
@@ -208,6 +256,12 @@ public struct PaperlessClient: Sendable {
         let exact = results.filter { ($0[field] as? String) == value }
         if exact.count > 1 { throw PaperlessError.unknown("\(collection): \"\(value)\" mehrdeutig (\(exact.count) Treffer)") }
         if let hit = exact.first { return hit }
+        // More pages and no hit: the filter was ignored (an endpoint without `__iexact` lists
+        // everything) — say so rather than conclude "not there" and create a second one.
+        if !(object["next"] is NSNull), object["next"] != nil {
+            throw PaperlessError.unexpected("\(collection): Filter \(field)__iexact wirkt nicht (mehr als eine Seite)")
+        }
+        if exactOnly { return nil }
         let folded = results.filter { ($0[field] as? String)?.lowercased() == value.lowercased() }
         if folded.count > 1 { throw PaperlessError.unknown("\(collection): \"\(value)\" mehrdeutig (\(folded.count) Treffer)") }
         return folded.first

@@ -146,7 +146,10 @@ public final class PaperlessDocuments: @unchecked Sendable {
         var documents: [String: Int] = [:]
         for record in (try? UploadStore.read(url, repair: false)) ?? [] {
             switch record.state {
-            case .created, .duplicate: if let id = record.document { documents[record.sha256] = id }
+            case .created: if let id = record.document { documents[record.sha256] = id }
+            case .duplicate:
+                // in Paperless' trash: no link that leads nowhere
+                if let id = record.document, record.error == nil { documents[record.sha256] = id } else { documents[record.sha256] = nil }
             case .failed, .submitted: documents[record.sha256] = nil
             }
         }

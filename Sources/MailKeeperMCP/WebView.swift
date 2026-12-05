@@ -242,7 +242,8 @@ public struct MailWebView: Sendable {
                 let risky = AttachmentSafety.isRisky(filename: name, mimeType: a.mimeType)
                 html += "<li><a href=\"\(base)/a/\(i)\" download>\(Self.escape(name))</a> <span>\(Self.escape(f.size(a.size))) · \(Self.escape(a.mimeType))"
                     + (a.isInline ? " · Bild aus dem Text" : "") + "</span>"
-                if let paperlessLink, let data = p.data(of: a), let link = paperlessLink(person, sha256Hex(data)) {
+                // inline pictures never go to Paperless — not worth decoding and hashing them
+                if let paperlessLink, !a.isInline, let data = p.data(of: a), let link = paperlessLink(person, sha256Hex(data)) {
                     // the address comes from the configuration and a number — no mail content in it
                     html += " · <a href=\"\(Self.escape(link))\" target=\"_blank\" rel=\"noopener noreferrer\">in Paperless</a>"
                 }

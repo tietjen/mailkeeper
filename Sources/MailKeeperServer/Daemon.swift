@@ -111,8 +111,8 @@ public struct Daemon: Sendable {
         guard let base = upload.baseURL else { throw ConfigError("paperless.upload: url") }
         guard let data = FileManager.default.contents(atPath: upload.tokenFile),
               let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty,
-              token.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else {
-            throw ConfigError("paperless.upload: Token-Datei fehlt, ist leer oder enthält Leerzeichen")
+              token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+            throw ConfigError("paperless.upload: Token-Datei fehlt, ist leer oder enthält andere Zeichen als Buchstaben und Ziffern")
         }
         return PaperlessClient(base: base, token: token)
     }

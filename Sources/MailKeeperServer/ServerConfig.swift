@@ -153,6 +153,10 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
             throw ConfigError("\(person.id): paperless mapping without the paperless section")
         }
         try mcp?.validate(people: people.map(\.id))
+        if let link = paperless?.upload?.sourceMailHost, let web = mcp?.web?.host, link != web {
+            // two places for one name: a typo would write dead links into every document (review S6)
+            throw ConfigError("paperless.upload.sourceMailHost (\(link)) must be mcp.web.host (\(web))")
+        }
         if mcp?.web?.paperlessURL != nil, paperless == nil {
             throw ConfigError("mcp.web: paperlessURL needs the paperless section (its upload record names the documents)")
         }
