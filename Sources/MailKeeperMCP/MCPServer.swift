@@ -16,11 +16,12 @@ public struct MCPServer: Sendable {
     let log: @Sendable (String) -> Void
     let now: @Sendable () -> Date
     let summaryDeadline: Duration
+    let webHost: String?
 
     public init(tools: [Tool] = MailTools.all, identity: IdentityResolver, archives: ArchiveAccess,
                 summarizer: (any ConversationSummarizer)?, timeZone: TimeZone, allowedHosts: [String],
                 log: @escaping @Sendable (String) -> Void, now: @escaping @Sendable () -> Date = Date.init,
-                summaryDeadline: Duration = .seconds(180)) {
+                summaryDeadline: Duration = .seconds(180), webHost: String? = nil) {
         self.tools = Dictionary(uniqueKeysWithValues: tools.map { ($0.name, $0) })
         order = tools.map(\.name)
         self.identity = identity
@@ -31,6 +32,7 @@ public struct MCPServer: Sendable {
         self.log = log
         self.now = now
         self.summaryDeadline = summaryDeadline
+        self.webHost = webHost
     }
 
     // MARK: HTTP
@@ -114,7 +116,7 @@ public struct MCPServer: Sendable {
             guard params["arguments"].map({ $0.object != nil || $0.isNull }) ?? true else { throw Refusal("invalid", "arguments must be an object") }
             let args = try Args(params["arguments"]?.object ?? [:], allowed: Set(tool.inputSchema["properties"]?.object?.keys.map { $0 } ?? []))
             let context = ToolContext(principal: principal, archives: archives, summarizer: summarizer, timeZone: timeZone, now: now(),
-                                      summaryDeadline: summaryDeadline)
+                                      summaryDeadline: summaryDeadline, webHost: webHost)
             let result = try await tool.run(context, args)
             output = envelope(result)
             logged.result = "ok"

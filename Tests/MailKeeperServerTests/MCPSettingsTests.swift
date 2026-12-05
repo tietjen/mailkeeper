@@ -82,3 +82,40 @@ struct MCPSettingsTests {
         refused(#""timeZone": "Europe/Berlin""#, #""timeZone": "Europe/Berlin", "debug": true"#, "unknown field")
     }
 }
+
+@Suite("mailkeeper-mcp: Konfiguration der Web-Ansicht")
+struct MCPWebSettingsTests {
+    static func withWeb(_ web: String) -> String {
+        MCPSettingsTests.config(MCPSettingsTests.section.replacingOccurrences(
+            of: #""timeZone": "Europe/Berlin""#, with: #""web": "# + web + #", "timeZone": "Europe/Berlin""#))
+    }
+
+    func load(_ json: String) throws -> ServerConfig {
+        let c = try JSONDecoder().decode(ServerConfig.self, from: Data(json.utf8))
+        try c.validate()
+        return c
+    }
+
+    @Test func aWebSectionLoadsWithDefaults() throws {
+        let c = try load(Self.withWeb(#"{"host": "mail.dev.paranoidsecurity.de"}"#))
+        #expect(c.mcp?.web == MCPSettings.Web(listen: "127.0.0.1:8090", host: "mail.dev.paranoidsecurity.de",
+                                              userHeader: "X-Forwarded-Preferred-Username"))
+        #expect(try load(MCPSettingsTests.config(MCPSettingsTests.section)).mcp?.web == nil)
+    }
+
+    @Test(arguments: [
+        #"{"host": "mail.dev.paranoidsecurity.de", "listen": "0.0.0.0:8090"}"#,  // reachable from the cluster: header forgeable
+        #"{"host": "mail.dev.paranoidsecurity.de", "listen": "127.0.0.1:8000"}"#,  // the MCP port
+        #"{"host": "mail.dev.paranoidsecurity.de", "listen": "127.0.0.1:8080"}"#,  // the health port
+        #"{"host": "mail.dev.paranoidsecurity.de:443"}"#,
+        #"{"host": "Mail.Dev.Paranoidsecurity.de"}"#,
+        #"{"host": "localhost"}"#,
+        #"{"host": "mail.dev.paranoidsecurity.de", "userHeader": "Cookie"}"#,
+        #"{"host": "mail.dev.paranoidsecurity.de", "userHeader": "X User"}"#,
+        #"{"host": "mail.dev.paranoidsecurity.de", "extra": 1}"#,
+        #"{"listen": "127.0.0.1:8090"}"#,
+    ])
+    func badWebSectionsAreRefused(_ web: String) {
+        #expect(throws: (any Error).self) { try load(Self.withWeb(web)) }
+    }
+}

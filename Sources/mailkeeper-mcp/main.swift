@@ -54,7 +54,8 @@ func secret(_ path: String, _ what: String) -> String {
 if checkOnly {
     print("Konfiguration in Ordnung: \(config.people.count) Personen, \(settings.users.count) Broker-Nutzer, direkt als \(settings.directPerson)"
           + (settings.clients.isEmpty ? "" : ", Clients \(settings.clients.map(\.name).joined(separator: ", "))")
-          + (settings.ai == nil ? ", ohne KI" : ", KI \(settings.ai!.model)"))
+          + (settings.ai == nil ? ", ohne KI" : ", KI \(settings.ai!.model)")
+          + (settings.web.map { ", Web-Ansicht \($0.host)" } ?? ""))
     exit(0)
 }
 
@@ -88,7 +89,11 @@ if let ai = settings.ai, let url = URL(string: ai.url) {
 
 let archives = ArchiveAccess(archives: Dictionary(uniqueKeysWithValues: config.people.map { ($0.id, URL(fileURLWithPath: $0.archive)) }))
 let server = MCPServer(identity: identity, archives: archives, summarizer: summarizer, timeZone: zone,
-                       allowedHosts: settings.allowedHosts, log: log)
+                       allowedHosts: settings.allowedHosts, log: log, webHost: settings.web?.host)
+let webView = settings.web.map {
+    MailWebView(archives: archives, users: settings.users, host: $0.host, userHeader: $0.userHeader, timeZone: zone, log: log)
+}
+guard settings.web.map({ MCPSettings.hostPort($0.listen) != nil }) ?? true else { fail("mcp.web: unreadable listen address") }
 
 /// `/healthz`: the MCP listener is bound and every archive opens; cached for 10 s.
 actor Health {
@@ -110,7 +115,8 @@ signal(SIGTERM) { _ in _exit(0) }
 signal(SIGINT) { _ in _exit(0) }
 
 log("mailkeeper-mcp \(MCPServer.version): \(config.people.count) Archive, Broker-Audience \(settings.audience), "
-    + "direkt als \(settings.directPerson), Clients [\(settings.clients.map(\.name).joined(separator: ", "))], \(settings.ai == nil ? "ohne KI" : "KI \(settings.ai!.model)"), lauscht auf \(settings.listen)")
+    + "direkt als \(settings.directPerson), Clients [\(settings.clients.map(\.name).joined(separator: ", "))], \(settings.ai == nil ? "ohne KI" : "KI \(settings.ai!.model)"), lauscht auf \(settings.listen)"
+    + (settings.web.map { ", Web-Ansicht \($0.host) auf \($0.listen)" } ?? ""))
 
 do {
     try await withThrowingTaskGroup(of: Void.self) { group in
@@ -125,6 +131,15 @@ do {
                                      requestTimeout: .seconds(5)) { request in
                 guard request.method == "GET", request.path == "/healthz" else { return .text(404, "not found") }
                 return await healthState.check(archives) ? .text(200, "ok") : .text(503, "archive or listener not ready")
+            }
+        }
+        if let webView, let web = settings.web, let address = MCPSettings.hostPort(web.listen) {
+            group.addTask {
+                // behind the proxy sidecar only (loopback): GET without a body, short deadlines
+                try await HTTPServer.run(host: address.host, port: address.port, maxBody: 0, idle: .seconds(60), maxConnections: 64,
+                                         requestTimeout: .seconds(30)) { request in
+                    await webView.handle(request)
+                }
             }
         }
         try await group.next()
