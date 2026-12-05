@@ -33,6 +33,8 @@ public struct UploadRecord: Codable, Sendable, Equatable {
     /// to the upload user, so only that user and superusers see it (fail-closed).
     public var owned: Bool?
     public var error: String?
+    /// For an upload Paperless refused: status and path, the series key.
+    public var refusal: String?
 
     public init(sha256: String, identity: String, filename: String, at: Date, state: State, task: String? = nil,
                 document: Int? = nil, owned: Bool? = nil, error: String? = nil) {
@@ -61,6 +63,8 @@ public struct UploadCounts: Codable, Sendable, Equatable {
     public var unowned = 0
     /// Decided `upload`, not handed over yet (the per-pass limit).
     public var queued = 0
+    /// Of those, the stored copy was missing, damaged or unreadable this pass.
+    public var unavailable = 0
 }
 
 /// One person's upload record: read once per pass, appended to like the ledger (0600, O_APPEND,
@@ -68,6 +72,23 @@ public struct UploadCounts: Codable, Sendable, Equatable {
 final class UploadStore {
     let url: URL
     private(set) var latest: [String: UploadRecord] = [:]
+    /// Refusals at the end of the record, all for the same reason (`refusalKind`), with nothing
+    /// that went through after them — a series that may span passes (review round 2, S8).
+    private(set) var trailingRefusals: (kind: String, count: Int) = ("", 0)
+
+    /// The reason a refused upload is written down under (status and path, no server text).
+    static func refusalKind(_ record: UploadRecord) -> String? {
+        guard record.state == .failed, record.task == nil, let kind = record.refusal else { return nil }
+        return kind
+    }
+
+    private func track(_ record: UploadRecord) {
+        if let kind = Self.refusalKind(record) {
+            trailingRefusals = trailingRefusals.kind == kind ? (kind, trailingRefusals.count + 1) : (kind, 1)
+        } else if record.state != .failed {
+            trailingRefusals = ("", 0)
+        }
+    }
 
     static func url(directory: String, person: String) -> URL {
         URL(fileURLWithPath: directory).appending(path: "\(person)-uploads.jsonl")
@@ -75,7 +96,10 @@ final class UploadStore {
 
     init(url: URL) throws {
         self.url = url
-        for record in try Self.read(url) { latest[record.sha256] = record }
+        for record in try Self.read(url) {
+            latest[record.sha256] = record
+            track(record)
+        }
     }
 
     /// The records in order. Missing file: none. A torn last line (a kill mid-write) is cut off
@@ -114,6 +138,7 @@ final class UploadStore {
         try handle.synchronize()
         try handle.close()
         latest[record.sha256] = record
+        track(record)
     }
 }
 
@@ -146,7 +171,8 @@ public final class PaperlessDocuments: @unchecked Sendable {
         var documents: [String: Int] = [:]
         for record in (try? UploadStore.read(url, repair: false)) ?? [] {
             switch record.state {
-            case .created: if let id = record.document { documents[record.sha256] = id }
+            // a document that was gone at the handover is not linked
+            case .created: documents[record.sha256] = record.error == nil ? record.document : nil
             case .duplicate:
                 // in Paperless' trash: no link that leads nowhere
                 if let id = record.document, record.error == nil { documents[record.sha256] = id } else { documents[record.sha256] = nil }

@@ -19,7 +19,8 @@ struct PaperlessRedirectTests {
         defer { paperless.stop() }
         let client = PaperlessClient(base: URL(string: "http://127.0.0.1:\(paperless.port)")!, token: "geheim", timeout: 10)
         defer { client.invalidate() }
-        await #expect(throws: PaperlessError.self) { _ = try await client.tag(named: "jan") }
+        let error = await #expect(throws: PaperlessError.self) { _ = try await client.tag(named: "jan") }
+        if case .http(302, _, _)? = error {} else { Issue.record("expected HTTP 302, got \(String(describing: error))") }
         #expect(paperless.requests.count == 1)
         #expect(elsewhere.requests.isEmpty, "\(elsewhere.requests)")
     }

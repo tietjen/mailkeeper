@@ -466,9 +466,21 @@ struct PaperlessUploadTests {
         let counts = try await Self.pass(s)
         #expect(counts.created == 1 && counts.unowned == 0)
         #expect(try Self.records(s).last?.error?.contains("nicht mehr erreichbar") == true)
+        #expect(PaperlessDocuments(directory: s.settings.ledgerDirectory).document(person: "jan", sha256: sha256Hex(Self.pdf)) == nil)
         let patches = FakePaperless.with { $0.calls }.filter { $0.method == "PATCH" }.count
         _ = try await Self.pass(s)
         #expect(FakePaperless.with { $0.calls }.filter { $0.method == "PATCH" }.count == patches)  // not every run
+    }
+
+    @Test func aHandoverThePermissionsForbidStopsThePassAndStaysOpen() async throws {
+        // review round 2, B3: 403 is a missing permission, never "handed over"
+        FakePaperless.reset { $0.ownerStatus = 403 }
+        let s = try await Self.setup([(message(id: "<h2@shop.test>", parts: [("R.pdf", "application/pdf", Self.pdf)]), "INBOX")])
+        await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        #expect(try Self.records(s).last.map { $0.state == .created && $0.owned == false } == true)
+        FakePaperless.with { $0.ownerStatus = nil }
+        let counts = try await Self.pass(s)
+        #expect(counts.unowned == 0 && FakePaperless.with { $0.owners } == [500: 3])
     }
 
     @Test func threeRefusalsInARowStopThePass() async throws {
@@ -477,7 +489,25 @@ struct PaperlessUploadTests {
             (message(id: "<r\(i)@shop.test>", parts: [("R\(i).pdf", "application/pdf", typed("pdf", 5_000, seed: UInt8(60 + i)))]), "INBOX")
         })
         await #expect(throws: PaperlessError.self) { try await Self.pass(s) }
+        #expect(try Self.records(s).isEmpty)  // held back, then dropped: no file is marked for the request's fault
+        // one file per pass (how switching on starts): the series counts across passes
+        var upload = Self.upload
+        upload.maxPerPass = 1
+        func onePass() async throws -> UploadCounts {
+            let decided = try s.dryRun.decide(layout: s.layout)
+            var uploader = PaperlessUploader(settings: s.settings, upload: upload, person: Self.person, personID: "jan", client: Self.client())
+            uploader.pollInterval = .milliseconds(5)
+            return try await uploader.run(layout: s.layout, pending: decided.toUpload, messages: decided.messages)
+        }
+        #expect(try await onePass().failed == 1)
+        #expect(try await onePass().failed == 2)
+        await #expect(throws: PaperlessError.self) { try await onePass() }
         #expect(try Self.records(s).filter { $0.state == .failed }.count == 2)
+        // something going through ends the series
+        FakePaperless.with { $0.refuseUploadsWith = nil }
+        #expect(try await onePass().created == 1)
+        FakePaperless.with { $0.refuseUploadsWith = 400 }
+        #expect(try await onePass().failed == 3)
         // a moment (429) is no verdict on the file: the pass stops, nothing is marked
         FakePaperless.reset { $0.refuseUploadsWith = 429 }
         let t = try await Self.setup([(message(id: "<q1@shop.test>", parts: [("Q.pdf", "application/pdf", Self.pdf)]), "INBOX")])
@@ -496,7 +526,7 @@ struct PaperlessUploadTests {
         var uploader = PaperlessUploader(settings: s.settings, upload: Self.upload, person: Self.person, personID: "jan", client: Self.client())
         uploader.pollInterval = .milliseconds(5)
         let first = try await uploader.run(layout: s.layout, pending: decided.toUpload, messages: decided.messages)
-        #expect(first.queued == 1 && first.failed == 0)
+        #expect(first.queued == 1 && first.unavailable == 1 && first.failed == 0)
         #expect(try Self.records(s).isEmpty)
         try FileManager.default.moveItem(at: moved, to: path)
         #expect(try await Self.pass(s).created == 1)

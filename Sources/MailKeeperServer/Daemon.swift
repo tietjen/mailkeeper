@@ -123,6 +123,7 @@ public struct Daemon: Sendable {
         if c.waiting > 0 { line += " · \(c.waiting) in Arbeit bei Paperless" }
         if c.unowned > 0 { line += " · \(c.unowned) noch nicht beim Besitzer" }
         if c.queued > 0 { line += " · \(c.queued) warten auf den nächsten Lauf" }
+        if c.unavailable > 0 { line += " (davon \(c.unavailable) gerade nicht lesbar im Archiv)" }
         return line + String(format: " · %.1f s", seconds)
     }
 

@@ -64,13 +64,16 @@ TJ decided on 2026-12-05:
    pass, and a file handed over twice comes back as a duplicate naming the document.
 7. **Stopping:** Paperless unreachable, a 5xx, a refused token (401/403), or any 4xx that is a
    moment (408, 409, 423, 429 …) ends the pass — the next run carries on. 400, 413, 415 and 422 for
-   one upload mark that file `failed` and the pass goes on — but three in a row for the same reason
-   end it: that is the request, not the files. A task still running after `taskWaitSeconds` ends the
+   one upload mark that file `failed` and the pass goes on — but three in a row with the same
+   status on the same call end it, also across passes (one file per pass at switch-on): that is the
+   request, not the files. Refusals are held back until the series breaks, so the stop marks no
+   file; at most two are marked before it. A task still running after `taskWaitSeconds` ends the
    pass too (Paperless' queue is backed up); one still unknown or pending after 24 hours is handed
    over again (Paperless names the document if it has it). A copy that is missing, damaged or
    unreadable now waits for the next pass; only an intact message without these bytes is final. A
-   handover answered 404/403 (the document deleted, or handed over before and the answer lost) is
-   final for that document. A pass ends after 30 minutes — the archive's lock is held meanwhile.
+   handover answered 404 (the document deleted, or handed over before and the answer lost — Paperless
+   hides what a user may not see) is final for that document and it is not linked; a 403 (seen but
+   not allowed: a missing permission) stops the pass and the document stays open. A pass ends after 30 minutes — the archive's lock is held meanwhile.
 8. **The way back:** the web view (ADR-0018) shows "in Paperless" next to an attachment Paperless
    holds — ours or the one it had — linking to `<mcp.web.paperlessURL>/documents/<id>/details`. It
    reads the upload record (read-only, cached by modification time). `paperlessURL` needs the
@@ -91,6 +94,12 @@ copy became final (next pass); `sourceMailHost` and `mcp.web.host` unchecked (mu
 titles by code points, exact user names, a filter that is ignored detected, duplicates in the
 trash, server texts out of log and status, token characters, filename fallback, a pass budget,
 UTF-16 text, RTF as .doc, HTML/CSV as .xls, BigTIFF.
+Round 2: one blocker, made by the S2 fix — a 403 at the handover counted as handed over (now only
+404 is final, 403 stops; the same for recognising our own duplicate). Should-fix: the refusal guard
+marked two files per pass and never fired with one file per pass (now held back, counted across
+passes). Also: a forgotten task of a mail no longer listed ends after a day, a refused
+resubmission leaves the earlier one standing, documents gone at the handover are not linked, copies
+not readable now are counted.
 
 ## Consequences
 

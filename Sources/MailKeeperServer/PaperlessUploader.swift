@@ -39,7 +39,8 @@ struct PaperlessUploader {
     /// A task Paperless does not finish (or no longer knows — a discarded task list, a lost
     /// queue) is handed over again after this long; Paperless names the document if it has it.
     static let staleSubmission: TimeInterval = 24 * 3600
-    /// Three files in a row refused for the same reason are no longer about the files (review S3).
+    /// Three files in a row refused with the same status on the same call are no longer about the
+    /// files (review S3); the series counts across passes.
     static let systematicRefusals = 3
     /// A pass ends after this long, whatever is left: the archive's lock is held meanwhile.
     var passBudget: Duration = .seconds(1800)
@@ -66,6 +67,15 @@ struct PaperlessUploader {
         // Earlier passes first: tasks Paperless finished since, documents not yet handed over.
         for record in open.sorted(by: { $0.at < $1.at }) {
             if record.state == .submitted, let task = record.task {
+                // a day without Paperless finishing and the mail no longer listed: nothing to hand over again
+                if messages[record.identity] == nil, now().timeIntervalSince(record.at) > Self.staleSubmission {
+                    var gone = record
+                    gone.state = .failed
+                    gone.at = now()
+                    gone.error = "Paperless hat den Auftrag nicht beendet, die Mail ist nicht mehr da"
+                    try store.append(gone)
+                    continue
+                }
                 try await settle(record, result: try await client.task(task), store: store, names: names, now: now)
             } else if record.state == .created, let document = record.document {
                 try await handOver(record, document: document, store: store, names: names, now: now)
@@ -73,7 +83,14 @@ struct PaperlessUploader {
         }
 
         var correspondents: [String: Int?] = [:]
-        var done = 0, refusals: (status: String, count: Int) = ("", 0)
+        var done = 0, unavailable = 0
+        // Refusals are held back until the series breaks: three in a row for the same reason —
+        // this pass or across passes — stop before a third file is marked (review round 2, S8).
+        var held: [UploadRecord] = []
+        func flush() throws {
+            for record in held { try store.append(record) }
+            held.removeAll()
+        }
         for item in queue() {
             guard done < upload.maxPerPass, ContinuousClock.now < deadline, let message = messages[item.identity] else { break }
             let a = item.attachment
@@ -81,7 +98,9 @@ struct PaperlessUploader {
             let file: Data
             switch extract(item, message: message, layout: layout) {
             case .found(let data): file = data
-            case .later: continue  // the copy is missing, damaged or unreadable now: next pass (review S5)
+            case .later:  // the copy is missing, damaged or unreadable now: next pass (review S5)
+                unavailable += 1
+                continue
             case .gone:
                 record.error = "Anhang in der Mail nicht wiedergefunden"
                 try store.append(record)
@@ -108,15 +127,22 @@ struct PaperlessUploader {
             let task: String
             do {
                 task = try await client.upload(request)
-                refusals = ("", 0)
+                try flush()
             } catch let error as PaperlessError where error.concernsThisFile {
-                let kind = error.description
-                refusals = refusals.status == kind ? (kind, refusals.count + 1) : (kind, 1)
-                if refusals.count >= Self.systematicRefusals {
-                    throw PaperlessError.unexpected("\(refusals.count) Dateien in Folge abgelehnt (\(kind)) — Anfrage oder Rechte prüfen")
+                let kind = error.description  // status and path: the same refusal, whatever the server's text
+                if held.first.map({ $0.refusal != kind }) ?? false { try flush() }
+                // held ones are not in the record yet, so nothing is counted twice
+                let before = store.trailingRefusals.kind == kind ? store.trailingRefusals.count : 0
+                let series = before + held.filter { $0.refusal == kind }.count + 1
+                if series >= Self.systematicRefusals {
+                    held.removeAll()  // nothing marked: the request, not the files, is wrong
+                    throw PaperlessError.unexpected("\(series) Dateien in Folge abgelehnt (\(kind)) — Anfrage oder Rechte prüfen")
                 }
+                // A resubmission refused leaves the earlier submission standing (its task may still finish).
+                if store.latest[a.sha256]?.state == .submitted { continue }
                 record.error = error.recordText
-                try store.append(record)
+                record.refusal = kind
+                held.append(record)
                 continue
             }
             record.state = .submitted
@@ -127,7 +153,10 @@ struct PaperlessUploader {
             // Paperless' queue is backed up: the rest waits for the next pass.
             if result == .waiting { break }
         }
-        return counts(store, queued: queue().count)
+        try flush()
+        var result = counts(store, queued: queue().count)
+        result.unavailable = unavailable
+        return result
     }
 
     /// The sender's address as a correspondent's name: trimmed, at most 128 characters as Django

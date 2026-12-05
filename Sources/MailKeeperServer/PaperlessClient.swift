@@ -39,13 +39,13 @@ public enum PaperlessError: Error, CustomStringConvertible, Equatable {
         return false
     }
 
-    /// This one document is gone or out of reach (deleted, or no longer ours after a handover
-    /// whose answer was lost) — not the token (401), not the server (review S2).
+    /// This one document is gone for the upload user (deleted, or no longer ours after a
+    /// handover whose answer was lost): Paperless filters what a user may see, so that is a 404.
+    /// A 403 means "seen, but not allowed" — a missing permission, which must stop the pass and
+    /// never count as handed over (review round 2, B3).
     var concernsThisDocument: Bool {
-        switch self {
-        case .http(404, _, _), .refused(403, _): return true
-        default: return false
-        }
+        if case .http(404, _, _) = self { return true }
+        return false
     }
 }
 
