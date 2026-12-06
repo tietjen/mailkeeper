@@ -104,6 +104,26 @@ struct WebViewPaperlessTests {
         for identity in ["mid:<a@shop.test>", "mid:<a/b+c%2Fd;e?f#g/../x@ü.test>", "h:ab12", "sha:" + String(repeating: "f", count: 64)] {
             #expect(PaperlessLink.mail(host: webHost, identity: identity) == MailWebView.link(host: webHost, identity: identity))
         }
+        #expect(PaperlessLink.shortKey("mid:<x@y>") == ShortLinks.key("mid:<x@y>"))
+    }
+
+    @Test func aLongMessageIDGetsAShortLinkThatLeadsToItsMailOnlyForItsOwner() async throws {
+        let id = "<" + String(repeating: "l", count: 150) + "@shop.test>"
+        let identity = "mid:" + id
+        let link = PaperlessLink.mail(host: webHost, identity: identity)
+        #expect(link.utf8.count <= PaperlessLink.maxURL && link.contains("/i/"))
+        let (root, archives) = try await twoArchives()
+        let jan = try ArchiveLayout.open(at: root.appending(path: "jan"), create: false)
+        _ = try await ArchiveWriter(layout: jan).ingest(relatedMail(id: id, html: "<p>lang</p>"), at: LocationInfo(account: "parasec", mailbox: "INBOX"))
+        let view = try webView(archives)
+        let path = String(link.dropFirst("https://\(webHost)".count))
+        let r = await get(view, path)
+        #expect(r.status == 302 && r.header("Location") == MailWebView.path(for: identity))
+        #expect(await get(view, r.header("Location") ?? "").status == 200)
+        // katja has no such mail: the same key is unknown to her
+        #expect(await get(view, path, user: "katja").status == 404)
+        #expect(await get(view, "/i/" + String(repeating: "0", count: 32)).status == 404)
+        #expect(await get(view, "/i/ABC").status == 404)
     }
 
     @Test func anAttachmentPaperlessHoldsLinksToItsDocument() async throws {

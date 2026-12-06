@@ -41,6 +41,7 @@ public struct MailWebView: Sendable {
     let proxySecretDigest: [UInt8]
     /// Person and SHA-256 of an attachment → the address of its Paperless document, if any (ADR-0019).
     let paperlessLink: (@Sendable (String, String) -> String?)?
+    let shortLinks = ShortLinks()
 
     /// `users`: LLDAP name → person (the mcp section's map). `host`: the public name, without a
     /// port (`mail.dev.paranoidsecurity.de`). `userHeader`: where the proxy puts the LLDAP name.
@@ -143,6 +144,24 @@ public struct MailWebView: Sendable {
             entry.action = "home"
             entry.result = "ok"
             return home(user: user)
+        }
+        // "", "i", <key>: the short form a Paperless field gets for a long Message-ID — resolved in
+        // the reader's own archive only, so another person's key is as unknown as a wrong one
+        if parts.count == 3, parts[0] == "", parts[1] == "i", parts[2].range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil {
+            entry.action = "short"
+            do {
+                guard let identity = try await shortLinks.resolve(parts[2], person: person, archives: archives) else {
+                    entry.result = "not_found"
+                    return notFound()
+                }
+                entry.result = "ok"
+                return HTTPResponse(status: 302, headers: [("Location", Self.path(for: identity)), ("Cache-Control", "no-store"),
+                                                           ("Referrer-Policy", "no-referrer"), ("Content-Length", "0")], body: Data())
+            } catch {
+                entry.result = "internal"
+                entry.cause = cause(error)
+                return page(503, title: "Archiv nicht lesbar", message: "Das Archiv ist gerade nicht lesbar. Bitte später noch einmal versuchen.")
+            }
         }
         guard parts.count >= 3, parts[0] == "", parts[1] == "m", let identity = Self.identity(fromSegment: parts[2]) else {
             entry.result = "not_found"
@@ -429,4 +448,26 @@ struct WebLogEntry {
         "web: \(LogFields.safe(action)) user=\(LogFields.safe(user)) status=\(status) ms=\(ms) result=\(LogFields.safe(result))"
             + (cause.map { " cause=\(LogFields.safe($0))" } ?? "")
     }
+}
+
+/// Short key → identity per person, built from the archive on first use and again on a miss —
+/// at most once a minute, so random keys cannot make every request read all identities.
+final class ShortLinks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var maps: [String: (built: ContinuousClock.Instant, keys: [String: String])] = [:]
+
+    func resolve(_ key: String, person: String, archives: ArchiveAccess) async throws -> String? {
+        let cached: (built: ContinuousClock.Instant, keys: [String: String])? = lock.withLock { maps[person] }
+        if let hit = cached?.keys[key] { return hit }
+        if let cached, ContinuousClock.now - cached.built < .seconds(60) { return nil }
+        let identities = try await archives.read(person) { try $0.identities() }
+        var keys: [String: String] = [:]
+        for identity in identities { keys[Self.key(identity)] = identity }
+        let now = ContinuousClock.now
+        lock.withLock { maps[person] = (now, keys) }
+        return keys[key]
+    }
+
+    /// The same as `PaperlessLink.shortKey` (held together by a test).
+    static func key(_ identity: String) -> String { String(sha256Hex(Data(identity.utf8)).prefix(32)) }
 }

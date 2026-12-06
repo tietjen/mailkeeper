@@ -20,6 +20,13 @@ public struct ConnectorBrief: Sendable, Equatable {
 
 extension ArchiveReader {
     /// The row of a message that is not in the archive trash, by its archive identity.
+    /// Every identity not in the trash — for resolving the web view's short links (ADR-0019).
+    public func identities() throws -> [String] {
+        var out: [String] = []
+        try self.db.forEach("SELECT identity FROM messages WHERE trashed IS NULL", []) { out.append($0.text(0) ?? "") }
+        return out
+    }
+
     public func rowID(identity: String) throws -> Int64? {
         try self.db.queryOne("SELECT id FROM messages WHERE identity = ? AND trashed IS NULL", [.text(identity)]) { $0.int(0) }
     }
