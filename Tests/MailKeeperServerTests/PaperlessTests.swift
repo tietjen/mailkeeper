@@ -38,6 +38,21 @@ private func mail(id: String, from: String = "Shop <rechnung@shop.test>", subjec
 
 private func bytes(_ n: Int, seed: UInt8) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ Int(seed)) }) }
 
+/// Bytes that start the way a file of this type does (the content check, ADR-0019), `n` long.
+func typed(_ ext: String, _ n: Int, seed: UInt8) -> Data {
+    let magic: [UInt8]
+    switch ext.lowercased() {
+    case "pdf": magic = Array("%PDF-1.7\n".utf8)
+    case "docx", "xlsx", "pptx": magic = [0x50, 0x4B, 0x03, 0x04]
+    case "png": magic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    case "jpg", "jpeg": magic = [0xFF, 0xD8, 0xFF, 0xE0]
+    default: magic = []
+    }
+    var data = Data(magic)
+    data.append(Data((0..<max(0, n - magic.count)).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ Int(seed)) }))
+    return data
+}
+
 private let settings = PaperlessExport(ledgerDirectory: "/unused", rule: "-is:list -is:junk", timeZone: "Europe/Berlin",
                                        extensions: ["pdf", "docx", "png", "jpg", "xlsx"], minBytes: 10_000)
 private let jan = PaperlessPerson(owner: "admin", tags: ["jan", "mail"], storagePath: "privat")
@@ -45,7 +60,7 @@ private let inbox = LocationInfo(account: "parasec", mailbox: "INBOX")
 
 @Suite("mailkeeperd: Paperless-Trockenlauf")
 struct PaperlessDryRunTests {
-    static let invoice = bytes(20_000, seed: 1)
+    static let invoice = typed("pdf", 20_000, seed: 1)
 
     /// Five mails: an invoice with every kind of attachment, a newsletter with a PDF, the same
     /// invoice again (forwarded), a mail Jan sent, and an old one in a nested folder.
@@ -56,8 +71,8 @@ struct PaperlessDryRunTests {
         _ = try await writer.ingest([
             (mail(id: "<a@shop.test>", html: "<p>Hallo <img src=\"cid:logo1\"></p>", parts: [
                 ("Rechnung 4711.pdf", "application/pdf", invoice, "attachment", nil),
-                ("logo.png", "image/png", bytes(30_000, seed: 2), "inline", "logo1"),   // shown by the HTML
-                ("icon.png", "image/png", bytes(900, seed: 3), "attachment", nil),      // too small
+                ("logo.png", "image/png", typed("png", 30_000, seed: 2), "inline", "logo1"),   // shown by the HTML
+                ("icon.png", "image/png", typed("png", 900, seed: 3), "attachment", nil),      // too small
                 ("daten.zip", "application/zip", bytes(15_000, seed: 4), "attachment", nil),
                 ("login.html", "text/html", bytes(12_000, seed: 5), "attachment", nil),
                 ("makro.docm", "application/vnd.ms-word.document.macroEnabled.12", bytes(12_000, seed: 6), "attachment", nil),
@@ -65,15 +80,15 @@ struct PaperlessDryRunTests {
             ]), inbox),
             (mail(id: "<n@news.test>", from: "News <news@news.test>", subject: "Newsletter",
                   extraHeaders: ["List-Unsubscribe: <mailto:off@news.test>"],
-                  parts: [("Angebote.pdf", "application/pdf", bytes(25_000, seed: 7), "attachment", nil)]), inbox),
+                  parts: [("Angebote.pdf", "application/pdf", typed("pdf", 25_000, seed: 7), "attachment", nil)]), inbox),
             (mail(id: "<f@example.org>", from: "Katja <katja@example.org>", subject: "Fwd: Ihre Rechnung",
                   date: "Tue, 04 Nov 2026 00:30:00 +0100",
                   parts: [("rechnung.PDF", "application/pdf", invoice, nil, nil)]), inbox),   // no disposition, upper case
             (mail(id: "<s@example.org>", from: "Jan <jan@example.org>", subject: "Vertrag", date: "Wed, 05 Nov 2026 00:30:00 +0100",
                   parts: [("Vertrag.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                           bytes(40_000, seed: 8), "attachment", nil)]), LocationInfo(account: "parasec", mailbox: "Sent")),
+                           typed("docx", 40_000, seed: 8), "attachment", nil)]), LocationInfo(account: "parasec", mailbox: "Sent")),
             (mail(id: "<old@shop.test>", date: "Wed, 01 Jan 2020 10:00:00 +0100",
-                  parts: [("Alt.pdf", "application/pdf", bytes(11_000, seed: 9), "attachment", nil)]),
+                  parts: [("Alt.pdf", "application/pdf", typed("pdf", 11_000, seed: 9), "attachment", nil)]),
              LocationInfo(account: "parasec", mailbox: "Archiv/2020")),
         ])
         return (layout, root.appending(path: "ledger"))
@@ -174,10 +189,10 @@ struct PaperlessDryRunTests {
     @Test func imagesCanHaveTheirOwnThreshold() async throws {
         let (layout, ledger) = try await Self.archive()
         _ = try await ArchiveWriter(layout: layout).ingest(mail(id: "<k@shop.test>", subject: "Quittung", parts: [
-            ("Quittung.pdf", "application/pdf", bytes(2_000, seed: 11), "attachment", nil),   // a small invoice: a document
-            ("Foto.JPG", "image/jpeg", bytes(5_000, seed: 12), "attachment", nil),            // a small picture, upper case
-            ("Plan.png", "image/png", bytes(12_000, seed: 13), "attachment", nil),
-            ("Grenze.jpeg", "image/jpeg", bytes(10_000, seed: 14), "attachment", nil),        // exactly the threshold: goes
+            ("Quittung.pdf", "application/pdf", typed("pdf", 2_000, seed: 11), "attachment", nil),   // a small invoice: a document
+            ("Foto.JPG", "image/jpeg", typed("jpg", 5_000, seed: 12), "attachment", nil),            // a small picture, upper case
+            ("Plan.png", "image/png", typed("png", 12_000, seed: 13), "attachment", nil),
+            ("Grenze.jpeg", "image/jpeg", typed("jpeg", 10_000, seed: 14), "attachment", nil),        // exactly the threshold: goes
             ("Scan.TIF", "image/tiff", bytes(9_999, seed: 15), "attachment", nil),
         ]), at: inbox)
         let run = dryRun(ledger) { $0.extensions += ["jpeg", "tif"]; $0.minBytes = 1_000; $0.minImageBytes = 10_000 }
@@ -200,11 +215,12 @@ struct PaperlessDryRunTests {
     }
 
     @Test func theImageThresholdKeepsOldLedgersWhenItChangesNothing() {
-        // the fingerprint these settings had before minImageBytes existed: their ledgers stay valid
-        #expect(settings.fingerprint(for: jan) == "eb0c8c12e9c3")
+        // pinned from the canonical JSON, computed outside Swift. Version 1 gave eb0c8c12e9c3 and
+        // c92f2b6075a9; version 2 (the content check, ADR-0019) starts new ledgers on purpose.
+        #expect(settings.fingerprint(for: jan) == "276404144c16")
         var same = settings
         same.minImageBytes = settings.minBytes  // decides exactly the same
-        #expect(same.fingerprint(for: jan) == "eb0c8c12e9c3")
+        #expect(same.fingerprint(for: jan) == "276404144c16")
         var noPictures = settings
         noPictures.extensions = ["pdf", "docx", "xlsx"]
         let withoutPictures = noPictures.fingerprint(for: jan)
@@ -213,7 +229,7 @@ struct PaperlessDryRunTests {
         var other = settings
         other.minImageBytes = 20_000
         // pinned as well: the picture extensions in use belong to it (review S1)
-        #expect(other.fingerprint(for: jan) == "c92f2b6075a9")
+        #expect(other.fingerprint(for: jan) == "7339366217e0")
     }
 
     @Test func sinceGoesByArrivalNotByTheSendersDate() async throws {
@@ -223,7 +239,7 @@ struct PaperlessDryRunTests {
         arrived.uidValidity = 1
         arrived.internalDate = Date(timeIntervalSince1970: 1_793_700_000)  // 2026-11-03
         _ = try await ArchiveWriter(layout: layout).ingest(mail(id: "<w@shop.test>", date: "Thu, 01 Jan 1970 00:00:00 +0000",
-                                                                parts: [("W.pdf", "application/pdf", bytes(12_000, seed: 10), "attachment", nil)]), at: arrived)
+                                                                parts: [("W.pdf", "application/pdf", typed("pdf", 12_000, seed: 10), "attachment", nil)]), at: arrived)
         let run = dryRun(ledger) { $0.since = "2026-11-01" }
         let (pass, _) = try run.run(layout: layout)
         #expect(pass.messages == 5)
@@ -294,7 +310,7 @@ struct PaperlessDryRunTests {
 
     @Test func aTooLargeMessageIsNotReadButDecided() async throws {
         let (layout, ledger) = try await Self.archive()
-        _ = try await ArchiveWriter(layout: layout).ingest(mail(id: "<big@shop.test>", parts: [("Scan.pdf", "application/pdf", bytes(1_200_000, seed: 11), "attachment", nil)]),
+        _ = try await ArchiveWriter(layout: layout).ingest(mail(id: "<big@shop.test>", parts: [("Scan.pdf", "application/pdf", typed("pdf", 1_200_000, seed: 11), "attachment", nil)]),
                                                            at: inbox)
         let run = dryRun(ledger) { $0.maxMessageBytes = 1 << 20 }
         let first = try run.run(layout: layout)

@@ -128,3 +128,7 @@ checksum with what Paperless' mail rules imported, showed two settings that cost
 Played through on the ledger before deciding: `-is:junk` with documents from 1 KiB and pictures
 from 10 KiB hands over 1 254 of the 1 281 distinct files Paperless' rules imported (before: 1 137);
 what is left are signature pictures, Markdown files and mails no longer on the server.
+
+## Amendment: uploading (2026-12-05)
+
+`mode: upload`, the `content` reason and the record of what Paperless accepted: ADR-0019.

@@ -64,29 +64,67 @@ public struct Daemon: Sendable {
         // After the fetch, over what the archive holds now — also when an account failed: what
         // came in is complete (ADR-0001). Still under the archive's lock.
         if let settings = config.paperless, let mapping = person.paperless {
-            clean = export(person.id, settings: settings, mapping: mapping, layout: layout, status: &status, statusURL: statusURL) && clean
+            clean = await export(person.id, settings: settings, mapping: mapping, layout: layout, status: &status, statusURL: statusURL) && clean
         }
         return clean
     }
 
     private func export(_ person: String, settings: PaperlessExport, mapping: PaperlessPerson, layout: ArchiveLayout,
-                        status: inout ServerStatus, statusURL: URL) -> Bool {
+                        status: inout ServerStatus, statusURL: URL) async -> Bool {
         let start = Date()
         let dryRun = PaperlessDryRun(settings: settings, person: mapping, personID: person)
         let ledger = dryRun.ledgerURL.lastPathComponent, mode = settings.mode.rawValue
         status.markExportRunning(person, mode: mode, ledger: ledger, at: start)
         save(status, to: statusURL)
         defer { save(status, to: statusURL) }
+        let decided: PaperlessDryRun.Pass
         do {
-            let counts = try dryRun.run(layout: layout, now: start)
-            log(Self.exportSummary(person, counts.pass, totals: counts.totals, seconds: Date().timeIntervalSince(start)))
-            status.recordExport(person, mode: mode, ledger: ledger, at: start, counts: counts)
-            return true
+            decided = try dryRun.decide(layout: layout, now: start)
+            log(Self.exportSummary(person, decided.pass, totals: decided.totals, seconds: Date().timeIntervalSince(start)))
         } catch {
             log("[\(person)] Paperless-Trockenlauf: Fehler: \(Self.clean(error))")
             status.recordExport(person, mode: mode, ledger: ledger, at: start, error: Self.clean(error))
             return false
         }
+        guard settings.mode == .upload, let upload = settings.upload else {
+            status.recordExport(person, mode: mode, ledger: ledger, at: start, counts: (decided.pass, decided.totals))
+            return true
+        }
+        let uploadStart = Date()
+        do {
+            let client = try paperlessClient(upload)
+            defer { client.invalidate() }
+            let uploader = PaperlessUploader(settings: settings, upload: upload, person: mapping, personID: person, client: client)
+            let counts = try await uploader.run(layout: layout, pending: decided.toUpload, messages: decided.messages)
+            log(Self.uploadSummary(person, counts, seconds: Date().timeIntervalSince(uploadStart)))
+            status.recordExport(person, mode: mode, ledger: ledger, at: start, counts: (decided.pass, decided.totals), uploads: counts)
+            return true
+        } catch {
+            log("[\(person)] Paperless-Upload: Fehler: \(Self.clean(error))")
+            status.recordExport(person, mode: mode, ledger: ledger, at: start, error: "Upload: " + Self.clean(error))
+            return false
+        }
+    }
+
+    /// The token is read every pass, so a rotated secret takes effect without a restart.
+    func paperlessClient(_ upload: PaperlessUpload) throws -> PaperlessClient {
+        guard let base = upload.baseURL else { throw ConfigError("paperless.upload: url") }
+        guard let data = FileManager.default.contents(atPath: upload.tokenFile),
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty,
+              token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+            throw ConfigError("paperless.upload: Token-Datei fehlt, ist leer oder enthält andere Zeichen als Buchstaben und Ziffern")
+        }
+        return PaperlessClient(base: base, token: token)
+    }
+
+    static func uploadSummary(_ person: String, _ c: UploadCounts, seconds: Double) -> String {
+        var line = String(format: "[%@] Paperless-Upload, bisher insgesamt: %d Dokumente angelegt, %d hatte Paperless schon, %d fehlgeschlagen",
+                          person, c.created, c.duplicate, c.failed)
+        if c.waiting > 0 { line += " · \(c.waiting) in Arbeit bei Paperless" }
+        if c.unowned > 0 { line += " · \(c.unowned) noch nicht beim Besitzer" }
+        if c.queued > 0 { line += " · \(c.queued) warten auf den nächsten Lauf" }
+        if c.unavailable > 0 { line += " (davon \(c.unavailable) gerade nicht lesbar im Archiv)" }
+        return line + String(format: " · %.1f s", seconds)
     }
 
     /// Counts only — the ledger holds the details.

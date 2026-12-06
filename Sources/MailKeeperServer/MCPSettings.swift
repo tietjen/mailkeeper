@@ -44,15 +44,28 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         /// The secret the proxy sends as Basic password: loopback is shared by every container of
         /// the pod, the header alone would let any of them pass as anyone.
         public var proxySecretFile: String
+        /// Paperless' address for people (`https://paperless.dev.paranoidsecurity.de`): an
+        /// attachment Paperless holds gets a link to its document (ADR-0019). Needs the paperless
+        /// section, whose upload record says which document holds which file.
+        public var paperlessURL: String?
 
-        enum CodingKeys: String, CodingKey, CaseIterable { case listen, host, userHeader, proxySecretFile }
+        enum CodingKeys: String, CodingKey, CaseIterable { case listen, host, userHeader, proxySecretFile, paperlessURL }
 
         public init(listen: String = "127.0.0.1:8090", host: String, userHeader: String = "X-Forwarded-Preferred-Username",
-                    proxySecretFile: String) {
+                    proxySecretFile: String, paperlessURL: String? = nil) {
             self.listen = listen
             self.host = host
             self.userHeader = userHeader
             self.proxySecretFile = proxySecretFile
+            self.paperlessURL = paperlessURL
+        }
+
+        /// `paperlessURL` without a trailing slash, if it is https://host[:port] and nothing else.
+        public var paperlessBase: String? {
+            guard let raw = paperlessURL, let u = URLComponents(string: raw), u.scheme?.lowercased() == "https",
+                  let host = u.host, !host.isEmpty, u.user == nil, u.password == nil, u.query == nil, u.fragment == nil,
+                  u.path.isEmpty || u.path == "/" else { return nil }
+            return "https://\(host.lowercased())" + (u.port.map { ":\($0)" } ?? "")
         }
 
         public init(from decoder: Decoder) throws {
@@ -61,7 +74,8 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
             self.init(listen: try c.decodeIfPresent(String.self, forKey: .listen) ?? "127.0.0.1:8090",
                       host: try c.decode(String.self, forKey: .host),
                       userHeader: try c.decodeIfPresent(String.self, forKey: .userHeader) ?? "X-Forwarded-Preferred-Username",
-                      proxySecretFile: try c.decode(String.self, forKey: .proxySecretFile))
+                      proxySecretFile: try c.decode(String.self, forKey: .proxySecretFile),
+                      paperlessURL: try c.decodeIfPresent(String.self, forKey: .paperlessURL))
         }
     }
 
@@ -246,6 +260,9 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
                 throw ConfigError("mcp.web: userHeader must be a header name such as X-Forwarded-Preferred-Username")
             }
             guard web.proxySecretFile.hasPrefix("/") else { throw ConfigError("mcp.web: proxySecretFile must be an absolute path") }
+            if web.paperlessURL != nil, web.paperlessBase == nil {
+                throw ConfigError("mcp.web: paperlessURL must be https://host[:port] without path, query or user")
+            }
             guard web.proxySecretFile != directTokenFile, !clients.contains(where: { $0.tokenFile == web.proxySecretFile }) else {
                 throw ConfigError("mcp.web: proxySecretFile must not be a token file of the MCP path")
             }

@@ -93,8 +93,14 @@ let server = MCPServer(identity: identity, archives: archives, summarizer: summa
 var webView: MailWebView?
 if let web = settings.web {
     do {
+        var paperlessLink: (@Sendable (String, String) -> String?)?
+        if let base = web.paperlessBase, let directory = config.paperless?.ledgerDirectory {
+            let documents = PaperlessDocuments(directory: directory)
+            paperlessLink = { person, sha in documents.document(person: person, sha256: sha).map { "\(base)/documents/\($0)/details" } }
+        }
         webView = try MailWebView(archives: archives, users: settings.users, host: web.host, userHeader: web.userHeader,
-                                  proxySecret: secret(web.proxySecretFile, "proxy secret of the web view"), timeZone: zone, log: log)
+                                  proxySecret: secret(web.proxySecretFile, "proxy secret of the web view"), timeZone: zone, log: log,
+                                  paperlessLink: paperlessLink)
     } catch { fail("mcp.web: \(error)") }
 }
 

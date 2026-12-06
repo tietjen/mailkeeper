@@ -5,6 +5,7 @@ import FoundationNetworking
 import Testing
 @testable import MailKeeperKit
 @testable import MailKeeperMCP
+import MailKeeperServer
 
 let webHost = "mail.dev.paranoidsecurity.de"
 let pixelPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
@@ -79,6 +80,11 @@ func webView(_ archives: [String: URL], lines: LockedLines = LockedLines()) thro
                     proxySecret: proxySecret, timeZone: TimeZone(identifier: "Europe/Berlin")!, log: { lines.append($0) })
 }
 
+func webView(_ archives: [String: URL], paperless: @escaping @Sendable (String, String) -> String?) throws -> MailWebView {
+    try MailWebView(archives: ArchiveAccess(archives: archives), users: ["jan": "jan", "katja": "katja"], host: webHost,
+                    proxySecret: proxySecret, timeZone: TimeZone(identifier: "Europe/Berlin")!, log: { _ in }, paperlessLink: paperless)
+}
+
 func get(_ view: MailWebView, _ path: String, user: String? = "jan", host: String = webHost, method: String = "GET",
          authorization: String? = proxyAuth) async -> HTTPResponse {
     var headers = ["host": host]
@@ -90,6 +96,28 @@ func get(_ view: MailWebView, _ path: String, user: String? = "jan", host: Strin
 extension HTTPResponse {
     func header(_ name: String) -> String? { headers.first { $0.0.lowercased() == name.lowercased() }?.1 }
     var text: String { String(decoding: body, as: UTF8.self) }
+}
+
+@Suite("mailkeeper-mcp: Web-Ansicht und Paperless")
+struct WebViewPaperlessTests {
+    @Test func theFieldsLinkIsWhatTheViewReads() {
+        for identity in ["mid:<a@shop.test>", "mid:<a/b+c%2Fd;e?f#g/../x@ü.test>", "h:ab12", "sha:" + String(repeating: "f", count: 64)] {
+            #expect(PaperlessLink.mail(host: webHost, identity: identity) == MailWebView.link(host: webHost, identity: identity))
+        }
+    }
+
+    @Test func anAttachmentPaperlessHoldsLinksToItsDocument() async throws {
+        let archives = try await archive(with: [htmlMail()])
+        let pdf = sha256Hex(invoicePDF)
+        let view = try webView(archives) { person, sha in
+            person == "jan" && sha == pdf ? "https://paperless.dev.paranoidsecurity.de/documents/500/details" : nil
+        }
+        let page = await get(view, MailWebView.path(for: "mid:<h@shop.test>")).text
+        #expect(page.contains(#"<a href="https://paperless.dev.paranoidsecurity.de/documents/500/details" target="_blank" rel="noopener noreferrer">in Paperless</a>"#))
+        #expect(page.components(separatedBy: "in Paperless").count == 2)  // only the PDF, not seite.html
+        let none = try webView(archives) { _, _ in nil }
+        #expect(!(await get(none, MailWebView.path(for: "mid:<h@shop.test>")).text.contains("in Paperless")))
+    }
 }
 
 @Suite("mailkeeper-mcp: Web-Ansicht")
