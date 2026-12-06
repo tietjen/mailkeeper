@@ -104,6 +104,45 @@ struct WebViewPaperlessTests {
         for identity in ["mid:<a@shop.test>", "mid:<a/b+c%2Fd;e?f#g/../x@ü.test>", "h:ab12", "sha:" + String(repeating: "f", count: 64)] {
             #expect(PaperlessLink.mail(host: webHost, identity: identity) == MailWebView.link(host: webHost, identity: identity))
         }
+        #expect(PaperlessLink.shortKey("mid:<x@y>") == ShortLinks.key("mid:<x@y>"))
+        // computed outside Swift (bin/paperless-quellmail-backfill.sh in homelab-gitops uses the same rule)
+        #expect(PaperlessLink.mail(host: webHost, identity: "mid:<" + String(repeating: "l", count: 150) + "@shop.test>")
+                == "https://mail.dev.paranoidsecurity.de/i/e1eaaf1074056d37a617779dcaaa7803")
+    }
+
+    @Test func aLongMessageIDGetsAShortLinkThatLeadsToItsMailOnlyForItsOwner() async throws {
+        let id = "<" + String(repeating: "l", count: 150) + "@shop.test>"
+        let identity = "mid:" + id
+        let link = PaperlessLink.mail(host: webHost, identity: identity)
+        #expect(link.utf8.count <= PaperlessLink.maxURL && link.contains("/i/"))
+        let (root, archives) = try await twoArchives()
+        let jan = try ArchiveLayout.open(at: root.appending(path: "jan"), create: false)
+        _ = try await ArchiveWriter(layout: jan).ingest(relatedMail(id: id, html: "<p>lang</p>"), at: LocationInfo(account: "parasec", mailbox: "INBOX"))
+        let view = try webView(archives)
+        let path = String(link.dropFirst("https://\(webHost)".count))
+        let r = await get(view, path)
+        #expect(r.status == 302 && r.header("Location") == MailWebView.path(for: identity))
+        #expect(await get(view, r.header("Location") ?? "").status == 200)
+        // katja has no such mail: the same key is unknown to her
+        #expect(await get(view, path, user: "katja").status == 404)
+        #expect(await get(view, "/i/" + String(repeating: "0", count: 32)).status == 404)
+        #expect(await get(view, "/i/ABC").status == 404)
+        // a mail that comes in after the keys were built resolves at once (review S1)
+        let later = "<" + String(repeating: "n", count: 150) + "@shop.test>"
+        _ = try await ArchiveWriter(layout: jan).ingest(relatedMail(id: later, html: "<p>neu</p>"), at: LocationInfo(account: "parasec", mailbox: "INBOX"))
+        let laterPath = String(PaperlessLink.mail(host: webHost, identity: "mid:" + later).dropFirst("https://\(webHost)".count))
+        #expect(await get(view, laterPath).header("Location") == MailWebView.path(for: "mid:" + later))
+    }
+
+    @Test func theLinkIsLongUpTo200CharactersAndShortAbove() {
+        // prefix 39 characters; 120 bytes of identity → 199, 121 → 201: the step across the limit
+        let at200 = "mid:<" + String(repeating: "a", count: 112) + "@y>"
+        let over = "mid:<" + String(repeating: "a", count: 113) + "@y>"
+        #expect(MailWebView.link(host: webHost, identity: at200).utf8.count == 199)
+        #expect(MailWebView.link(host: webHost, identity: over).utf8.count == 201)
+        #expect(PaperlessLink.mail(host: webHost, identity: at200) == MailWebView.link(host: webHost, identity: at200))
+        #expect(PaperlessLink.mail(host: webHost, identity: over).contains("/i/"))
+        #expect(ShortLinks.map([at200, over], host: webHost).values.sorted() == [over])  // only those that get a short link
     }
 
     @Test func anAttachmentPaperlessHoldsLinksToItsDocument() async throws {

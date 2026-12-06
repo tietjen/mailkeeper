@@ -41,6 +41,7 @@ public struct MailWebView: Sendable {
     let proxySecretDigest: [UInt8]
     /// Person and SHA-256 of an attachment → the address of its Paperless document, if any (ADR-0019).
     let paperlessLink: (@Sendable (String, String) -> String?)?
+    let shortLinks: ShortLinks
 
     /// `users`: LLDAP name → person (the mcp section's map). `host`: the public name, without a
     /// port (`mail.dev.paranoidsecurity.de`). `userHeader`: where the proxy puts the LLDAP name.
@@ -59,6 +60,7 @@ public struct MailWebView: Sendable {
         self.timeZone = timeZone
         self.log = log
         self.paperlessLink = paperlessLink
+        self.shortLinks = ShortLinks(host: host.lowercased())
     }
 
     /// The path of a mail's view: `/m/<base64url of the identity>`. Not percent-encoding:
@@ -143,6 +145,28 @@ public struct MailWebView: Sendable {
             entry.action = "home"
             entry.result = "ok"
             return home(user: user)
+        }
+        // "", "i", <key>: the short form a Paperless field gets for a long Message-ID — resolved in
+        // the reader's own archive only, so another person's key is as unknown as a wrong one
+        if parts.count == 3, parts[0] == "", parts[1] == "i", parts[2].range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil {
+            entry.action = "short"
+            do {
+                guard let identity = try await shortLinks.resolve(parts[2], person: person, archives: archives) else {
+                    entry.result = "not_found"
+                    return notFound()
+                }
+                entry.result = "ok"
+                return HTTPResponse(status: 302, headers: [("Location", Self.path(for: identity)), ("Cache-Control", "no-store"),
+                                                           ("Referrer-Policy", "no-referrer"), ("Content-Length", "0")], body: Data())
+            } catch let refusal as Refusal {
+                entry.result = refusal.code
+                entry.cause = refusal.hint
+                return page(503, title: "Archiv nicht lesbar", message: "Das Archiv ist gerade nicht lesbar. Bitte später noch einmal versuchen.")
+            } catch {
+                entry.result = "internal"
+                entry.cause = cause(error)
+                return page(500, title: "Fehler", message: "Die Mail konnte nicht angezeigt werden.")
+            }
         }
         guard parts.count >= 3, parts[0] == "", parts[1] == "m", let identity = Self.identity(fromSegment: parts[2]) else {
             entry.result = "not_found"
@@ -430,3 +454,52 @@ struct WebLogEntry {
             + (cause.map { " cause=\(LogFields.safe($0))" } ?? "")
     }
 }
+
+/// Short key → identity per person, for the mails whose long link would not fit Paperless' field
+/// (only those get a short link; the rest never needs resolving). Rebuilt when the archive
+/// changed — a cheap count asked on every miss, so a mail that just came in resolves at once —
+/// and one build per person at a time: concurrent misses wait for it (review S1, S2).
+actor ShortLinks {
+    let host: String
+    private var maps: [String: (signal: String, keys: [String: String])] = [:]
+    private var building: [String: Task<(String, [String: String]), Error>] = [:]
+
+    init(host: String) { self.host = host }
+
+    func resolve(_ key: String, person: String, archives: ArchiveAccess) async throws -> String? {
+        if let hit = maps[person]?.keys[key] { return hit }
+        if let running = building[person] { return try await running.value.1[key] }
+        let signal = try await archives.read(person) { try $0.identitiesSignal() }
+        if let map = maps[person], map.signal == signal { return nil }
+        if let running = building[person] { return try await running.value.1[key] }
+        let host = self.host
+        let task = Task { () throws -> (String, [String: String]) in
+            let (signal, identities) = try await archives.read(person) { r in (try r.identitiesSignal(), try r.identities()) }
+            return (signal, Self.map(identities, host: host))
+        }
+        building[person] = task
+        defer { building[person] = nil }
+        let (built, keys) = try await task.value
+        maps[person] = (built, keys)
+        return keys[key]
+    }
+
+    /// Only identities that get a short link and that the view can show (at most `maxIdentity`
+    /// bytes); a key two of them share resolves to neither (review N1, N3).
+    static func map(_ identities: [String], host: String) -> [String: String] {
+        var keys: [String: String] = [:], clash = Set<String>()
+        for identity in identities where identity.utf8.count <= MailWebView.maxIdentity
+            && MailWebView.link(host: host, identity: identity).utf8.count > PaperlessLinkRule.maxURL {
+            let k = key(identity)
+            if keys[k] != nil { clash.insert(k) } else { keys[k] = identity }
+        }
+        for k in clash { keys[k] = nil }
+        return keys
+    }
+
+    /// The same as `PaperlessLink.shortKey` (held together by a test).
+    static func key(_ identity: String) -> String { String(sha256Hex(Data(identity.utf8)).prefix(32)) }
+}
+
+/// Paperless keeps a URL field in 200 characters; `PaperlessLink.maxURL` in the server says the same.
+enum PaperlessLinkRule { static let maxURL = 200 }

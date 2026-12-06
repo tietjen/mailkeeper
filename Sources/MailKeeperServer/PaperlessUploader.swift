@@ -297,11 +297,21 @@ struct PaperlessUploader {
 /// in base64url without padding — the form `MailWebView.path(for:)` writes and reads (a test in
 /// the connector's suite holds the two together).
 public enum PaperlessLink {
+    /// Paperless keeps a URL field in 200 characters (varchar(200)).
+    public static let maxURL = 200
+
+    /// `https://<host>/m/<base64url>`, or — when that would not fit Paperless' field (a long
+    /// Message-ID, ~3 % of mails) — `https://<host>/i/<key>`, which the web view resolves in the
+    /// reader's own archive (`MailWebView`, `shortKey`).
     public static func mail(host: String, identity: String) -> String {
         let b64 = Data(identity.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        return "https://\(host)/m/\(b64)"
+        let long = "https://\(host)/m/\(b64)"
+        return long.utf8.count <= maxURL ? long : "https://\(host)/i/\(shortKey(identity))"
     }
+
+    /// The first 32 hex digits (128 bits) of the identity's SHA-256.
+    public static func shortKey(_ identity: String) -> String { String(sha256Hex(Data(identity.utf8)).prefix(32)) }
 }
 
 extension Optional {
