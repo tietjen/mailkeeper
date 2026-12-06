@@ -105,6 +105,9 @@ struct WebViewPaperlessTests {
             #expect(PaperlessLink.mail(host: webHost, identity: identity) == MailWebView.link(host: webHost, identity: identity))
         }
         #expect(PaperlessLink.shortKey("mid:<x@y>") == ShortLinks.key("mid:<x@y>"))
+        // computed outside Swift (bin/paperless-quellmail-backfill.sh in homelab-gitops uses the same rule)
+        #expect(PaperlessLink.mail(host: webHost, identity: "mid:<" + String(repeating: "l", count: 150) + "@shop.test>")
+                == "https://mail.dev.paranoidsecurity.de/i/e1eaaf1074056d37a617779dcaaa7803")
     }
 
     @Test func aLongMessageIDGetsAShortLinkThatLeadsToItsMailOnlyForItsOwner() async throws {
