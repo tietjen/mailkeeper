@@ -127,6 +127,22 @@ struct WebViewPaperlessTests {
         #expect(await get(view, path, user: "katja").status == 404)
         #expect(await get(view, "/i/" + String(repeating: "0", count: 32)).status == 404)
         #expect(await get(view, "/i/ABC").status == 404)
+        // a mail that comes in after the keys were built resolves at once (review S1)
+        let later = "<" + String(repeating: "n", count: 150) + "@shop.test>"
+        _ = try await ArchiveWriter(layout: jan).ingest(relatedMail(id: later, html: "<p>neu</p>"), at: LocationInfo(account: "parasec", mailbox: "INBOX"))
+        let laterPath = String(PaperlessLink.mail(host: webHost, identity: "mid:" + later).dropFirst("https://\(webHost)".count))
+        #expect(await get(view, laterPath).header("Location") == MailWebView.path(for: "mid:" + later))
+    }
+
+    @Test func theLinkIsLongUpTo200CharactersAndShortAbove() {
+        // prefix 39 characters; 120 bytes of identity → 199, 121 → 201: the step across the limit
+        let at200 = "mid:<" + String(repeating: "a", count: 112) + "@y>"
+        let over = "mid:<" + String(repeating: "a", count: 113) + "@y>"
+        #expect(MailWebView.link(host: webHost, identity: at200).utf8.count == 199)
+        #expect(MailWebView.link(host: webHost, identity: over).utf8.count == 201)
+        #expect(PaperlessLink.mail(host: webHost, identity: at200) == MailWebView.link(host: webHost, identity: at200))
+        #expect(PaperlessLink.mail(host: webHost, identity: over).contains("/i/"))
+        #expect(ShortLinks.map([at200, over], host: webHost).values.sorted() == [over])  // only those that get a short link
     }
 
     @Test func anAttachmentPaperlessHoldsLinksToItsDocument() async throws {
