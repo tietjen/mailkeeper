@@ -25,8 +25,14 @@ public struct HTTPResponse: Sendable {
     public var headers: [(String, String)]
     public var body: Data
 
-    public static func json(_ status: Int, _ value: JSONValue) -> HTTPResponse {
-        HTTPResponse(status: status, headers: [("Content-Type", "application/json")], body: value.serialized())
+    public init(status: Int, headers: [(String, String)], body: Data) {
+        self.status = status
+        self.headers = headers
+        self.body = body
+    }
+
+    public static func json(_ status: Int, _ body: Data) -> HTTPResponse {
+        HTTPResponse(status: status, headers: [("Content-Type", "application/json")], body: body)
     }
 
     public static func text(_ status: Int, _ text: String, extra: [(String, String)] = []) -> HTTPResponse {
@@ -37,7 +43,7 @@ public struct HTTPResponse: Sendable {
 }
 
 /// A small HTTP/1.1 server: one request at a time per connection, bodies bounded, the handler
-/// asynchronous. No TLS — it listens on loopback (MCP) or answers only `/healthz`.
+/// asynchronous. No TLS — it listens on loopback (MCP, admin API) or answers only `/healthz`.
 public enum HTTPServer {
     public static let maxBody = 1 << 20
 

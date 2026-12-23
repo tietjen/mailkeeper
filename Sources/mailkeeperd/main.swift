@@ -3,6 +3,7 @@
 @preconcurrency import Glibc
 #endif
 import Foundation
+import MailKeeperHTTP
 import MailKeeperKit
 import MailKeeperServer
 
@@ -63,12 +64,45 @@ case "--secret-names":
     }
 default:
     let once = args.first == "--once"
-    let daemon = Daemon(config: config) { print($0) }
     print("mailkeeperd: \(config.people.count) Personen, \(accountCount) Konten\(exportNote)"
           + (once ? ", ein Lauf" : ", alle \(config.intervalSeconds) s"))
+    let trigger = RunTrigger()
+    var admin: AdminState?
+    if let settings = config.admin {
+        // Anything wrong here ends the process: fetching with half a setup would hide it.
+        do {
+            let sealed = SealedSecretBackend(directory: URL(fileURLWithPath: settings.stateDirectory).appending(path: "secrets"),
+                                             key: try SealedSecretBackend.loadKey(from: settings.keyFile))
+            let secrets = ServerSecrets(mounted: URL(fileURLWithPath: config.secretsDirectory), sealed: sealed)
+            let state = try AdminState(base: config, settings: settings, secrets: secrets) { print($0) }
+            admin = state
+            if !once, let address = MCPSettings.hostPort(settings.listen) {
+                let token = FileManager.default.contents(atPath: settings.tokenFile).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let api = try AdminAPI(state: state, trigger: trigger, settings: settings,
+                                       token: token.trimmingCharacters(in: .whitespacesAndNewlines), statusFile: config.statusFile) { print($0) }
+                let (ready, bound) = AsyncStream.makeStream(of: Void.self)
+                Task {
+                    do {
+                        try await HTTPServer.run(host: address.host, port: address.port, maxBody: 256 << 10, idle: .seconds(120), maxConnections: 16,
+                                                 bound: { print("admin: lauscht auf \(address.host):\($0)"); bound.yield() }) { await api.handle($0) }
+                    } catch { FileHandle.standardError.write(Data("mailkeeperd: admin: \(error)\n".utf8)) }
+                    _exit(2)  // as on SIGTERM: a write to an archive is complete or absent
+                }
+                for await _ in ready { break }  // no run before the port is ours
+            }
+        } catch {
+            FileHandle.standardError.write(Data("mailkeeperd: admin: \(error)\n".utf8))
+            exit(2)
+        }
+    }
     repeat {
-        let clean = await daemon.runOnce()
+        var clean = false
+        do {
+            // Read anew each run: what the app changed counts from the next one on.
+            let current = try await admin?.effective() ?? config
+            clean = await Daemon(config: current, secrets: admin?.secrets) { print($0) }.runOnce()
+        } catch { print("mailkeeperd: Konfiguration: \(error)") }
         if once { exit(clean ? 0 : 1) }  // a smoke test or a job sees whether every account got through
-        try? await Task.sleep(for: .seconds(config.intervalSeconds))
+        await trigger.pause(.seconds(config.intervalSeconds))
     } while true
 }

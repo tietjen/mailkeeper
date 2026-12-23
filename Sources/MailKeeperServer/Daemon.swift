@@ -11,14 +11,15 @@ import MailKeeperKit
 /// status file shows which one is busy.
 public struct Daemon: Sendable {
     public let config: ServerConfig
-    let secrets: FileSecretBackend
+    let secrets: ServerSecrets
     let credentials: CredentialStore
     let log: @Sendable (String) -> Void
 
-    public init(config: ServerConfig, log: @escaping @Sendable (String) -> Void) {
+    /// `secrets`: with the admin API, the store that also holds the passwords set through it.
+    public init(config: ServerConfig, secrets: ServerSecrets? = nil, log: @escaping @Sendable (String) -> Void) {
         self.config = config
-        secrets = FileSecretBackend(directory: URL(fileURLWithPath: config.secretsDirectory))
-        credentials = CredentialStore(backend: secrets)
+        self.secrets = secrets ?? ServerSecrets(mounted: URL(fileURLWithPath: config.secretsDirectory))
+        credentials = CredentialStore(backend: self.secrets)
         self.log = log
     }
 
@@ -155,7 +156,7 @@ public struct Daemon: Sendable {
                 // No trust on first use: the fingerprint, without a login (review S2).
                 let fingerprint = try await SyncCoordinator.certificateFingerprint(for: account)
                 log("[\(key)] Zertifikat nicht bestätigt, Fingerabdruck \(fingerprint) — "
-                    + "nach Prüfung als \"fingerprint\" in die Konfiguration eintragen; bis dahin kein Abruf")
+                    + "nach Prüfung als \"fingerprint\" des Kontos eintragen; bis dahin kein Abruf")
                 status.record(key, at: start, error: "Zertifikat nicht bestätigt")
                 save(status, to: statusURL)
                 return false
@@ -186,7 +187,8 @@ public struct Daemon: Sendable {
     func describe(_ error: any Error, account: AccountConfig) -> String {
         if case SyncError.noPassword = error {
             let file = FileSecretBackend.fileName(for: CredentialStore.key(for: account))
-            let exists = FileManager.default.fileExists(atPath: secrets.directory.appending(path: file).path)
+            let exists = FileManager.default.fileExists(atPath: secrets.mounted.directory.appending(path: file).path)
+            if secrets.sealed != nil, !exists { return "kein Passwort gesetzt" }
             return "kein Passwort: Secret-Datei \(file) \(exists ? "ist leer" : "fehlt")"
         }
         return Self.clean(error)
@@ -195,8 +197,7 @@ public struct Daemon: Sendable {
     /// When the account's secret file last changed (through the symbolic links of a mounted
     /// Kubernetes secret) — a new password ends a login backoff.
     func secretFileModified(for account: AccountConfig) -> Date? {
-        let url = secrets.directory.appending(path: FileSecretBackend.fileName(for: CredentialStore.key(for: account)))
-        return (try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path))?[.modificationDate] as? Date
+        secrets.modified(key: CredentialStore.key(for: account))
     }
 
     private func save(_ status: ServerStatus, to url: URL) {

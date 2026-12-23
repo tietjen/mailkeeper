@@ -1,4 +1,5 @@
 import Foundation
+import MailKeeperHTTP
 
 /// JSON as the connector reads and writes it (ADR-0017). Own parser instead of
 /// `JSONSerialization`: integers must stay integers for the canonical form of an assertion, and
@@ -281,4 +282,8 @@ extension JSONValue {
         // Swift writes 1e+16 / 1e-05 like Python; whole values as 5.0 like Python.
         return s
     }
+}
+
+extension HTTPResponse {
+    static func json(_ status: Int, _ value: JSONValue) -> HTTPResponse { json(status, value.serialized()) }
 }

@@ -168,7 +168,7 @@ func makePrivateDirectory(_ url: URL) throws {
 }
 
 /// O_CREAT|O_EXCL with 0600 from the start (no window with wider permissions), then fsync.
-func writeDurably(_ data: Data, to url: URL) throws {
+public func writeDurably(_ data: Data, to url: URL) throws {
     let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw ArchiveError.io("open: \(String(cString: strerror(errno)))", path: url.path) }
     defer { close(fd) }
@@ -186,7 +186,7 @@ func writeDurably(_ data: Data, to url: URL) throws {
     guard fsync(fd) == 0 else { throw ArchiveError.io("fsync", path: url.path) }
 }
 
-func fsyncDirectory(_ url: URL) {
+public func fsyncDirectory(_ url: URL) {
     let fd = open(url.path, O_RDONLY | O_CLOEXEC)
     if fd >= 0 {
         fsync(fd)

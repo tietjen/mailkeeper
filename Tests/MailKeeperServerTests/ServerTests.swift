@@ -170,6 +170,19 @@ struct DaemonTests {
         #expect(status.waiting("jan/parasec", now: now, secretModified: secret) == nil)
     }
 
+    /// The daemon loads the status from its file every run, and the file keeps whole seconds
+    /// while a secret file's time has fractions: the wait must survive that.
+    @Test func theLoginBackoffSurvivesTheStatusFile() throws {
+        let url = tempDir().appending(path: "status.json")
+        let now = Date(), modified = Date(timeIntervalSince1970: 1_790_000_000.734)
+        var status = ServerStatus()
+        status.recordRefusedLogin("jan/parasec", at: now, interval: 900, secretModified: modified)
+        try status.write(to: url)
+        let loaded = ServerStatus.load(from: url)
+        #expect(loaded.waiting("jan/parasec", now: now.addingTimeInterval(60), secretModified: modified) != nil)
+        #expect(loaded.waiting("jan/parasec", now: now.addingTimeInterval(60), secretModified: modified.addingTimeInterval(5)) == nil)
+    }
+
     @Test func serverTextIsOneSafeLine() {
         #expect(Daemon.clean("Postfach \u{202E}gnuhcer\nZeile\u{7}") == "Postfach gnuhcer Zeile")
         #expect(Daemon.clean(String(repeating: "x", count: 500)).count == 300)

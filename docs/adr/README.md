@@ -19,6 +19,9 @@
 | [0015](0015-mailkeeperd.md) | mailkeeperd: the server that fetches mailboxes into one archive per person | accepted |
 | [0016](0016-paperless-dry-run.md) | Attachments for Paperless: rules and a dry-run ledger | accepted |
 | [0017](0017-mailkeeper-mcp.md) | mailkeeper-mcp: the archive as an MCP connector | accepted |
+| [0018](0018-mail-web-view.md) | The web view of a mail | proposed |
+| [0019](0019-paperless-upload.md) | Uploading attachments to Paperless | proposed |
+| [0020](0020-admin-api.md) | The admin API: setting the server up from the app | proposed |
 
 Evidence for 0001–0004 and 0007: [spike results](../spikes/README.md).
 

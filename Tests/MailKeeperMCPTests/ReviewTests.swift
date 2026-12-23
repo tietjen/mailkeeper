@@ -1,4 +1,5 @@
 import Foundation
+import MailKeeperHTTP
 import Testing
 @testable import MailKeeperKit
 @testable import MailKeeperAI
