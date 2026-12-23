@@ -1,4 +1,5 @@
 import Foundation
+import MailKeeperHTTP
 import Testing
 #if canImport(CryptoKit)
 import CryptoKit

@@ -16,6 +16,9 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
     public var paperless: PaperlessExport?
     /// mailkeeper-mcp (ADR-0017). Validated here, used only by the connector.
     public var mcp: MCPSettings?
+    /// The admin API (ADR-0020). Present: accounts and export rules live in its state directory,
+    /// and what this file says about them is only the starting point.
+    public var admin: AdminSettings?
 
     public struct Person: Decodable, Sendable, Equatable {
         public var id: String
@@ -39,7 +42,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
 
     /// A mailbox as the deployment describes it. Becomes an `AccountConfig` in the person's
     /// archive (`accounts.json`), so `mkctl` and the app see the same account.
-    public struct AccountSpec: Decodable, Sendable, Equatable {
+    public struct AccountSpec: Codable, Sendable, Equatable {
         public var id: String
         public var kind: AccountConfig.Kind
         public var username: String
@@ -86,7 +89,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         }
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case intervalSeconds, secretsDirectory, statusFile, people, paperless, mcp }
+    enum CodingKeys: String, CodingKey, CaseIterable { case intervalSeconds, secretsDirectory, statusFile, people, paperless, mcp, admin }
 
     public init(from decoder: Decoder) throws {
         try requireKnownKeys(decoder, CodingKeys.self, in: "configuration")
@@ -97,6 +100,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         people = try c.decode([Person].self, forKey: .people)
         paperless = try c.decodeIfPresent(PaperlessExport.self, forKey: .paperless)
         mcp = try c.decodeIfPresent(MCPSettings.self, forKey: .mcp)
+        admin = try c.decodeIfPresent(AdminSettings.self, forKey: .admin)
     }
 
     public static func load(from url: URL) throws -> ServerConfig {
@@ -153,6 +157,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
             throw ConfigError("\(person.id): paperless mapping without the paperless section")
         }
         try mcp?.validate(people: people.map(\.id))
+        try admin?.validate(config: self)
         if let link = paperless?.upload?.sourceMailHost, let web = mcp?.web?.host, link != web {
             // two places for one name: a typo would write dead links into every document (review S6)
             throw ConfigError("paperless.upload.sourceMailHost (\(link)) must be mcp.web.host (\(web))")
@@ -163,7 +168,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         // The status file, the secrets, the ledgers and the connector's keys do not belong into anyone's archive.
         for (what, file) in [("statusFile", statusFile), ("secretsDirectory", secretsDirectory)]
             + (paperless.map { [("paperless.ledgerDirectory", $0.ledgerDirectory)] } ?? [])
-            + (paperless?.upload.map { [("paperless.upload.tokenFile", $0.tokenFile)] } ?? []) + (mcp?.files ?? []) {
+            + (paperless?.upload.map { [("paperless.upload.tokenFile", $0.tokenFile)] } ?? []) + (mcp?.files ?? []) + (admin?.files ?? []) {
             let path = Self.components(file)
             if let a = archives.first(where: { Self.isInside(path, $0.path) || path == $0.path }) {
                 throw ConfigError("\(what) lies inside the archive of \(a.person)")
@@ -185,6 +190,7 @@ extension ServerConfig.AccountSpec {
     /// The account as the archive stores it. `created` comes from the stored account, if any.
     public func accountConfig(created: Date = Date()) throws -> AccountConfig {
         guard !username.isEmpty else { throw ConfigError("\(id): username is empty") }
+        if let port, !(1...65535).contains(port) { throw ConfigError("\(id): port must be 1–65535") }
         let pin = try fingerprint.map(Self.normalizedFingerprint)
         var config: AccountConfig
         switch kind {

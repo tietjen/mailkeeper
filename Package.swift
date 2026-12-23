@@ -47,19 +47,20 @@ var targets: [Target] = [
     .executableTarget(name: "mkctl", dependencies: ["MailKeeperKit", "MailKeeperIMAP", "MailKeeperAI"]),
     // The server (mailkeeper-server): configuration, the fetch loop, its status. A library, so
     // the tests reach it; mailkeeperd is only the command line around it.
-    .target(name: "MailKeeperServer", dependencies: ["MailKeeperKit", "MailKeeperIMAP"]),
-    .executableTarget(name: "mailkeeperd", dependencies: ["MailKeeperKit", "MailKeeperServer"]),
-    .target(name: "MailKeeperMCP", dependencies: [
-        "MailKeeperKit", "MailKeeperAI", "MailKeeperServer", crypto,
+    .target(name: "MailKeeperServer", dependencies: ["MailKeeperKit", "MailKeeperIMAP", "MailKeeperHTTP", crypto]),
+    .executableTarget(name: "mailkeeperd", dependencies: ["MailKeeperKit", "MailKeeperServer", "MailKeeperHTTP"]),
+    // The small HTTP/1.1 listener the connector and the admin API share.
+    .target(name: "MailKeeperHTTP", dependencies: [
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "NIOHTTP1", package: "swift-nio"),
     ]),
-    .executableTarget(name: "mailkeeper-mcp", dependencies: ["MailKeeperMCP", "MailKeeperServer", "MailKeeperAI", "MailKeeperKit"]),
+    .target(name: "MailKeeperMCP", dependencies: ["MailKeeperKit", "MailKeeperAI", "MailKeeperServer", "MailKeeperHTTP", crypto]),
+    .executableTarget(name: "mailkeeper-mcp", dependencies: ["MailKeeperMCP", "MailKeeperHTTP", "MailKeeperServer", "MailKeeperAI", "MailKeeperKit"]),
     .testTarget(name: "MailKeeperKitTests", dependencies: ["MailKeeperKit"]),
     .testTarget(name: "MailKeeperIMAPTests", dependencies: ["MailKeeperIMAP", "MailKeeperKit"]),
-    .testTarget(name: "MailKeeperServerTests", dependencies: ["MailKeeperServer", "MailKeeperKit"]),
-    .testTarget(name: "MailKeeperMCPTests", dependencies: ["MailKeeperMCP", "MailKeeperServer", "MailKeeperAI", "MailKeeperKit"],
+    .testTarget(name: "MailKeeperServerTests", dependencies: ["MailKeeperServer", "MailKeeperHTTP", "MailKeeperKit"]),
+    .testTarget(name: "MailKeeperMCPTests", dependencies: ["MailKeeperMCP", "MailKeeperHTTP", "MailKeeperServer", "MailKeeperAI", "MailKeeperKit"],
                 resources: [.copy("Fixtures")]),
     // The gold mails are read through #filePath, not through Bundle.module — declaring
     // them excluded keeps SwiftPM from warning about "unhandled files" on every build.

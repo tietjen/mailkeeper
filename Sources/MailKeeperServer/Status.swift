@@ -163,7 +163,8 @@ public struct ServerStatus: Codable, Sendable, Equatable {
         let failures = (entry.authFailures ?? 0) + 1
         entry.authFailures = failures
         entry.retryAfter = time.addingTimeInterval(Self.backoff(failures: failures, interval: interval))
-        entry.secretModified = secretModified
+        // whole seconds, as the file keeps them
+        entry.secretModified = Self.wholeSeconds(secretModified).map { Date(timeIntervalSince1970: Double($0)) }
         accounts[key] = entry
     }
 
@@ -181,7 +182,11 @@ public struct ServerStatus: Codable, Sendable, Equatable {
     /// the secret file is still the one that was refused.
     func waiting(_ key: String, now: Date, secretModified: Date?) -> Date? {
         guard let entry = accounts[key], let retry = entry.retryAfter, retry > now,
-              entry.secretModified == secretModified else { return nil }
+              Self.wholeSeconds(entry.secretModified) == Self.wholeSeconds(secretModified) else { return nil }
         return retry
     }
+
+    /// The status file keeps whole seconds (ISO 8601), a file's time has fractions: compared as
+    /// they are, every reload looked like a new password and the wait never held.
+    private static func wholeSeconds(_ date: Date?) -> Int64? { date.map { Int64($0.timeIntervalSince1970.rounded(.down)) } }
 }

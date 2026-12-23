@@ -1,4 +1,5 @@
 import Foundation
+import MailKeeperHTTP
 
 /// The MCP side of mailkeeper-mcp (ADR-0017 §2, §5, §7): JSON-RPC over streamable HTTP,
 /// stateless, JSON answers only.
