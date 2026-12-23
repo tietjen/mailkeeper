@@ -2,11 +2,6 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-#if canImport(CryptoKit)
-import CryptoKit
-#else
-import Crypto
-#endif
 import Testing
 import MailKeeperHTTP
 @testable import MailKeeperIMAP
@@ -14,7 +9,7 @@ import MailKeeperHTTP
 @testable import MailKeeperServer
 
 private let token = String(repeating: "t0ken", count: 8)
-private let key = SymmetricKey(data: Data((0..<32).map { UInt8($0) }))
+private let key = Data((0..<32).map { UInt8($0) })
 
 private final class Lines: @unchecked Sendable {
     private let lock = NSLock()
@@ -266,7 +261,7 @@ struct AdminTests {
         #expect(try store.read(key: "a@h:1") == Data("one".utf8) && store.read(key: "b@h:1") == nil)
         try FileManager.default.copyItem(at: store.url(for: "a@h:1"), to: store.url(for: "b@h:1"))
         #expect(throws: ConfigError.self) { try store.read(key: "b@h:1") }
-        let other = SealedSecretBackend(directory: store.directory, key: SymmetricKey(size: .bits256))
+        let other = SealedSecretBackend(directory: store.directory, key: Data((1...32).map { UInt8($0) }))
         #expect(throws: ConfigError.self) { try other.read(key: "a@h:1") }
         // and does not quietly give way to the mounted one behind it
         #expect(throws: ConfigError.self) { try ServerSecrets(mounted: bench.root.appending(path: "mounted"), sealed: other).read(key: "a@h:1") }
@@ -349,7 +344,7 @@ struct AdminTests {
     @Test func aReplacedKeyIsSaidAndThePasswordCanBeSetAgain() async throws {
         let bench = try Bench(), c = try bench.config()
         let account = "jan@example.org@mail.example.org:993"
-        try SealedSecretBackend(directory: bench.sealed.directory, key: SymmetricKey(size: .bits256))
+        try SealedSecretBackend(directory: bench.sealed.directory, key: Data((1...32).map { UInt8($0) }))
             .write(Data("old".utf8), key: account, label: "", description: "")
         let state = try bench.state(c), api = try bench.api(state)
         #expect(bench.lines.text.contains("[jan/parasec] das gespeicherte Passwort lässt sich nicht öffnen"))

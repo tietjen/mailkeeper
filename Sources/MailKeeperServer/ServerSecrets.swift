@@ -15,21 +15,22 @@ public struct SealedSecretBackend: SecretBackend {
     static let magic = Data("MKS1".utf8)
 
     public let directory: URL
-    private let key: SymmetricKey
+    /// The raw bytes: swift-crypto's `SymmetricKey` is not Sendable on Linux.
+    private let key: Data
 
-    public init(directory: URL, key: SymmetricKey) {
+    public init(directory: URL, key: Data) {
         self.directory = directory
         self.key = key
     }
 
     /// The key file: 32 random bytes as base64 (`openssl rand -base64 32`), one line.
-    public static func loadKey(from path: String) throws -> SymmetricKey {
+    public static func loadKey(from path: String) throws -> Data {
         guard let text = FileManager.default.contents(atPath: path).flatMap({ String(data: $0, encoding: .utf8) }),
               let raw = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)), raw.count == 32 else {
             throw ConfigError("admin.keyFile must hold 32 bytes as base64")
         }
         guard Set(raw).count > 1 else { throw ConfigError("admin.keyFile holds no random key") }
-        return SymmetricKey(data: raw)
+        return raw
     }
 
     func url(for key: String) -> URL { directory.appending(path: sha256Hex(Data(key.utf8)) + ".sealed") }
@@ -37,7 +38,7 @@ public struct SealedSecretBackend: SecretBackend {
     private static func context(_ key: String) -> Data { Data("mailkeeper-secret:1:\(key)".utf8) }
 
     public func write(_ secret: Data, key name: String, label: String, description: String) throws {
-        let box = try AES.GCM.seal(secret, using: key, authenticating: Self.context(name))
+        let box = try AES.GCM.seal(secret, using: SymmetricKey(data: key), authenticating: Self.context(name))
         guard let combined = box.combined else { throw ConfigError("sealing a secret failed") }
         try createPrivateDirectory(directory)
         try replaceDurably(Self.magic + combined, at: url(for: name))
@@ -48,7 +49,7 @@ public struct SealedSecretBackend: SecretBackend {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url)
         guard data.starts(with: Self.magic), let box = try? AES.GCM.SealedBox(combined: data.dropFirst(Self.magic.count)),
-              let secret = try? AES.GCM.open(box, using: key, authenticating: Self.context(name)) else {
+              let secret = try? AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: Self.context(name)) else {
             throw ConfigError("a stored password does not open — damaged, or admin.keyFile is not the key it was stored with")
         }
         return secret
