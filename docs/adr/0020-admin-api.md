@@ -60,10 +60,28 @@ The calls are listed at `AdminAPI`; the app decodes the same types (`AdminSnapsh
 - The backup now holds `stateDirectory`. Restore needs the key as well; without it the passwords are
   set again.
 - Loosening an export rule hands over more documents from `since` on with the next run (at most
-  `maxPerPass` each). The API does not yet show how many; the app must say so.
+  `maxPerPass` each). `POST /v1/export/preview` counts them first, the app shows the numbers and asks.
 - **Found on the way:** the wait after a refused login never held. The status file keeps whole
   seconds, a secret file's time has fractions, so every reload looked like a new password and a wrong
   one was tried again every interval. Compared in whole seconds now.
+
+## Addendum: the app's side (Phase 5b, 2026-12-24)
+
+- **A test before saving.** `folders` and `certificate` also take an account that is not saved yet
+  (`{"settings", "password"}`), under the same rules for hosts and refused passwords. Otherwise the first
+  run could fetch every folder before any was chosen. The stored password goes along only if mailbox,
+  host, port and the way the server proves itself are those it was set for; the typed one is not kept.
+- **A preview of export rules** decides the archive with the old and the new rules and returns numbers per
+  person. It writes nothing, stops after 20 seconds (then the numbers cover the oldest part only, and the app says so) and leaves out messages
+  over 16 MB, because it runs beside the fetch.
+  An archive that cannot be read is said for that person; the rules can still be saved.
+- **`AdminClient` lives in `MailKeeperServer`,** next to the types it decodes, and the app links that target.
+  One definition for both ends, tested against the real API on Linux too; the app starts nothing of it.
+- **The token goes to one address:** plain http only for this Mac and Ziti names, as for the AI
+  endpoint; no redirects, no cookies, no cache. It lies in the keychain under host and port.
+- **A change starts from the state of this moment:** the app reads the state, compares the entry with the one
+  the form was opened from, and only then sends the revision. Another entry's change does not get in the way,
+  the same entry's is not written over.
 
 ## Review (code-review-fable, 2026-12-23)
 
@@ -72,3 +90,11 @@ and its clean-up left an old password behind; connection tests echoed what a por
 had no limit; a wrong key was not said at the start; missing tests for each. Also taken: the changed pin,
 the strict password body, binding before the first run, a bounded log for callers without a token.
 Left: `--check-config` and `--secret-names` look at the file only; a rotated token needs a restart.
+
+## Review of the app's side (code-review-fable, 2026-12-24)
+
+No blocker in the product. Fixed: one person's unreadable archive kept everybody's rules from being changed; a taken
+account id was only refused on saving, with a misleading reason; a late answer could show the state before a
+change; a confirmed certificate of an IMAP server got lost and could not be renewed; the preview took every mail apart
+twice. Left on purpose: whoever holds the token can use the connection test to see which addresses the server
+reaches; and between the check of a stored password and its use, the same administrator could swap it.

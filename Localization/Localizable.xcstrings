@@ -582,6 +582,54 @@
         }
       }
     },
+    "%@: %lld Dokumente gehen zusätzlich an Paperless, %lld kämen nicht mehr mit.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$lld Dokumente gehen zusätzlich an Paperless, %3$lld kämen nicht mehr mit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld more documents go to Paperless, %lld would no longer go."
+          }
+        }
+      }
+    },
+    "%@: %lld Dokumente kämen dazu, %lld nicht mehr mit.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$lld Dokumente kämen dazu, %3$lld nicht mehr mit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld more documents would go, %lld no longer."
+          }
+        }
+      }
+    },
+    "%@: %lld Mails ließen sich dafür nicht prüfen.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$lld Mails ließen sich dafür nicht prüfen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld mails could not be checked for this."
+          }
+        }
+      }
+    },
     "%@: %lld/%lld": {
       "localizations": {
         "de": {
@@ -604,6 +652,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@: done"
+          }
+        }
+      }
+    },
+    "%@: ließ sich nicht zählen – den Grund nennt das Protokoll des Servers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: could not be counted – the server's log says why."
           }
         }
       }
@@ -676,6 +734,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld job files could not be read and now lie under queue/broken in the archive (nothing was carried out)."
+          }
+        }
+      }
+    },
+    "%lld Dokumente aus %lld Mails": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$lld Dokumente aus %2$lld Mails"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld documents from %lld mails"
           }
         }
       }
@@ -923,6 +997,22 @@
         }
       }
     },
+    "%lld angelegt · %lld schon vorhanden · %lld fehlgeschlagen": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$lld angelegt · %2$lld schon vorhanden · %3$lld fehlgeschlagen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld created · %lld already there · %lld failed"
+          }
+        }
+      }
+    },
     "%lld auffällige Links": {
       "localizations": {
         "en": {
@@ -1151,6 +1241,16 @@
         }
       }
     },
+    "%lld warten auf den nächsten Lauf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld waiting for the next run"
+          }
+        }
+      }
+    },
     "%lld× als Spam markiert": {
       "localizations": {
         "en": {
@@ -1243,6 +1343,16 @@
           "stringUnit": {
             "state": "translated",
             "value": ", phishing"
+          }
+        }
+      }
+    },
+    ", ab dem %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", from %@ on"
           }
         }
       }
@@ -1363,6 +1473,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unsubscribed from %@."
+          }
+        }
+      }
+    },
+    "Abgerufen %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetched %@"
           }
         }
       }
@@ -2078,6 +2198,16 @@
         }
       }
     },
+    "Alle, auch künftige": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All, future ones too"
+          }
+        }
+      }
+    },
     "Alles (%lld)": {
       "localizations": {
         "en": {
@@ -2282,6 +2412,16 @@
         }
       }
     },
+    "Angefordert – der Abruf beginnt innerhalb einer Minute.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requested – fetching starts within a minute."
+          }
+        }
+      }
+    },
     "Angehalten – nichts gespeichert.": {
       "localizations": {
         "en": {
@@ -2380,6 +2520,16 @@
         }
       }
     },
+    "Anhänge an Paperless": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attachments to Paperless"
+          }
+        }
+      }
+    },
     "Anlegen": {
       "localizations": {
         "en": {
@@ -2436,6 +2586,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign-in not possible: %@"
+          }
+        }
+      }
+    },
+    "Anmeldung ok": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in ok"
           }
         }
       }
@@ -3504,6 +3664,16 @@
         }
       }
     },
+    "Bitte das Passwort eintragen – für diese Einstellungen ist keines gespeichert.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please enter the password – none is stored for these settings."
+          }
+        }
+      }
+    },
     "Bitte eine Mailadresse eingeben, z. B. kontakt@beispiel.de": {
       "localizations": {
         "en": {
@@ -3644,6 +3814,16 @@
         }
       }
     },
+    "Das Archiv ist zu groß, um es schnell ganz zu zählen – die Zahlen gelten nur für einen Teil.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The archive is too large to count it all quickly – the numbers cover only a part."
+          }
+        }
+      }
+    },
     "Das Archiv vergisst nichts. Löschst du eine Mail auf dem Server, bleibt sie im Archiv („Nur im Archiv“). Verschiebst du sie, steht sie im Archiv danach im alten und im neuen Ordner – gespeichert nur einmal.": {
       "localizations": {
         "en": {
@@ -3704,6 +3884,46 @@
         }
       }
     },
+    "Das Konto ist gesichert, das Passwort nicht: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account is saved, the password is not: %@"
+          }
+        }
+      }
+    },
+    "Das Token für diesen Server fehlt im Schlüsselbund – bitte trennen und neu verbinden.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The token for this server is missing from the keychain – please disconnect and connect again."
+          }
+        }
+      }
+    },
+    "Das Token ist leer oder enthält unerlaubte Zeichen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The token is empty or contains characters that are not allowed."
+          }
+        }
+      }
+    },
+    "Das Zertifikat ist noch nicht bestätigt.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate is not confirmed yet."
+          }
+        }
+      }
+    },
     "Das gewählte Archiv ist nicht erreichbar. Ist das Laufwerk angeschlossen?": {
       "localizations": {
         "en": {
@@ -3730,6 +3950,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "That's it"
+          }
+        }
+      }
+    },
+    "Das wurde inzwischen an anderer Stelle geändert. Der neue Stand ist geladen – bitte die Eingabe verwerfen und noch einmal ansehen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This was changed elsewhere in the meantime. The new state is loaded – please discard your input and look again."
+          }
+        }
+      }
+    },
+    "Dateiendungen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File extensions"
           }
         }
       }
@@ -4080,12 +4320,132 @@
         }
       }
     },
+    "Der Mailserver hat die Anmeldung abgelehnt. Bitte Benutzer und Passwort prüfen; mit demselben Passwort versucht es der Server erst später wieder.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server refused the sign-in. Please check user and password; the server tries the same password again only later."
+          }
+        }
+      }
+    },
+    "Der Name des Kontos auf dem Server; er benennt die Ordner im Archiv. Kleinbuchstaben, Ziffern, „-“ und „_“ – später nicht änderbar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account's name on the server; it names the folders in the archive. Lowercase letters, digits, “-” and “_” – cannot be changed later."
+          }
+        }
+      }
+    },
     "Der Name des Kontos in MailKeeper; er benennt die Ordner im Archiv. Kleinbuchstaben, Ziffern, „-“ und „_“ – später nicht änderbar.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The account’s name in MailKeeper; it names the account’s folders in the archive. Lowercase letters, digits, “-” and “_” – it cannot be changed later."
+          }
+        }
+      }
+    },
+    "Der Server antwortet nicht. Läuft die Verbindung (z. B. OpenZiti)? %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not answer. Is the connection up (e.g. OpenZiti)? %@"
+          }
+        }
+      }
+    },
+    "Der Server erreicht den Mailserver nicht oder nicht sicher. Den Grund nennt sein Protokoll.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server cannot reach the mail server, or not securely. Its log says why."
+          }
+        }
+      }
+    },
+    "Der Server kann das gespeicherte Passwort nicht öffnen – bitte neu eintragen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server cannot open the stored password – please enter it again."
+          }
+        }
+      }
+    },
+    "Der Server kennt sich unter dieser Adresse nicht – sie muss in seiner Konfiguration stehen (allowedHosts).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not know itself by this address – it has to be in its configuration (allowedHosts)."
+          }
+        }
+      }
+    },
+    "Der Server lehnt das ab: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server refuses this: %@"
+          }
+        }
+      }
+    },
+    "Der Server läuft unverändert weiter. Zum erneuten Verbinden brauchst du Adresse und Token.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server keeps running unchanged. To connect again you need the address and the token."
+          }
+        }
+      }
+    },
+    "Der Server nimmt das Token nicht an.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not accept the token."
+          }
+        }
+      }
+    },
+    "Der Server ruft das Postfach nicht mehr ab. Archivierte Mails bleiben erhalten.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server no longer fetches the mailbox. Archived mails stay."
+          }
+        }
+      }
+    },
+    "Der Server ruft nur lesend ab. Passwörter speichert er verschlüsselt; auslesen kann sie auch diese App nicht. Änderungen gelten ab dem nächsten Abruf. Personen, Speicherorte und das Ziel in Paperless stehen in der Konfiguration des Servers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server only reads. It stores passwords encrypted; not even this app can read them back. Changes apply from the next fetch on. People, storage locations and the target in Paperless are set in the server's configuration."
+          }
+        }
+      }
+    },
+    "Der Server übergibt passende Anhänge an Paperless%@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server hands matching attachments to Paperless%@."
           }
         }
       }
@@ -4182,6 +4542,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The unsubscribe goes through %@, not %@ – usual with mailing services."
+          }
+        }
+      }
+    },
+    "Die Adresse muss so aussehen: http://server.example.ziti:8728": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The address has to look like this: http://server.example.ziti:8728"
           }
         }
       }
@@ -4762,6 +5132,16 @@
         }
       }
     },
+    "Dieses Kürzel ist schon vergeben.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This name is already taken."
+          }
+        }
+      }
+    },
     "Doch bestätigen …": {
       "localizations": {
         "en": {
@@ -5002,6 +5382,16 @@
         }
       }
     },
+    "Ein MailKeeper-Server ruft Postfächer rund um die Uhr ab, auch wenn dieser Mac aus ist. Hier richtest du ihn ein: Konten, Ordner und was er an Paperless übergibt. Wer keinen betreibt, braucht diesen Bereich nicht.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A MailKeeper server fetches mailboxes around the clock, even while this Mac is off. This is where you set it up: accounts, folders and what it hands to Paperless. If you do not run one, you do not need this section."
+          }
+        }
+      }
+    },
     "Ein Ordner braucht einen Namen (höchstens 200 Zeichen).": {
       "localizations": {
         "en": {
@@ -5038,6 +5428,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "A word you use, for example “work = the Proton account”"
+          }
+        }
+      }
+    },
+    "Ein anderes Zertifikat als bisher (SHA-256):": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A different certificate than before (SHA-256):"
           }
         }
       }
@@ -5589,6 +5989,16 @@
         }
       }
     },
+    "Es läuft schon eine Prüfung – bitte gleich noch einmal.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A check is already running – please try again in a moment."
+          }
+        }
+      }
+    },
     "Etwas, das MailKeeper wissen soll, z. B. „Mails vom Steuerberater sind wichtig“": {
       "localizations": {
         "en": {
@@ -5625,6 +6035,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Export finished"
+          }
+        }
+      }
+    },
+    "Export-Regeln sichern?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the export rules?"
           }
         }
       }
@@ -5849,6 +6269,16 @@
         }
       }
     },
+    "Gemeint ist die Bridge, die neben dem Server läuft – nicht die auf diesem Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This means the bridge running next to the server – not the one on this Mac."
+          }
+        }
+      }
+    },
     "Gemeint ist „on:server“.": {
       "localizations": {
         "en": {
@@ -5915,6 +6345,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved"
+          }
+        }
+      }
+    },
+    "Gesichert – gilt ab dem nächsten Abruf.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved – applies from the next fetch on."
           }
         }
       }
@@ -7070,6 +7510,16 @@
         }
       }
     },
+    "Konten von %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accounts of %@"
+          }
+        }
+      }
+    },
     "Konto": {
       "localizations": {
         "en": {
@@ -7090,6 +7540,16 @@
         }
       }
     },
+    "Konto entfernen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove account"
+          }
+        }
+      }
+    },
     "Konto entfernen (archivierte Mails bleiben)": {
       "localizations": {
         "en": {
@@ -7106,6 +7566,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Account removed. Revoking it at Google did not work – do it under “Connected apps”: https://myaccount.google.com/connections"
+          }
+        }
+      }
+    },
+    "Konto für %@ hinzufügen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an account for %@"
           }
         }
       }
@@ -7136,6 +7606,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "The account is not set up here"
+          }
+        }
+      }
+    },
+    "Konto vom Server entfernen (archivierte Mails bleiben)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the account from the server (archived mails stay)"
+          }
+        }
+      }
+    },
+    "Konto von %@ bearbeiten": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit an account of %@"
           }
         }
       }
@@ -7172,6 +7662,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The account “%@” is not set up here"
+          }
+        }
+      }
+    },
+    "Konto „%@“ vom Server entfernen?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove account “%@” from the server?"
           }
         }
       }
@@ -7352,6 +7852,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Last 90 days"
+          }
+        }
+      }
+    },
+    "Letzte Meldung": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last report"
           }
         }
       }
@@ -8011,6 +8521,26 @@
         }
       }
     },
+    "Mindestgröße für Bilder in Byte": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum size for images in bytes"
+          }
+        }
+      }
+    },
+    "Mindestgröße in Byte": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum size in bytes"
+          }
+        }
+      }
+    },
     "Mit Anhang": {
       "localizations": {
         "en": {
@@ -8057,6 +8587,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "With PDF"
+          }
+        }
+      }
+    },
+    "Mit einem MailKeeper-Server verbinden": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to a MailKeeper server"
           }
         }
       }
@@ -8591,6 +9131,16 @@
         }
       }
     },
+    "Noch kein Abruf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not fetched yet"
+          }
+        }
+      }
+    },
     "Noch kein Archiv": {
       "localizations": {
         "en": {
@@ -8611,12 +9161,32 @@
         }
       }
     },
+    "Noch kein Konto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No account yet"
+          }
+        }
+      }
+    },
     "Noch keine Vektoren – die Embeddings laufen im Hintergrund (Statusleiste).": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No vectors yet – the embeddings are running in the background (status bar)."
+          }
+        }
+      }
+    },
+    "Noch mit keinem Server verbunden.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected to a server yet."
           }
         }
       }
@@ -8697,6 +9267,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Only domains they really write to you from – a mail that names them but comes from another one becomes suspicious."
+          }
+        }
+      }
+    },
+    "Nur Mails, auf die das passt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only mails matching this"
+          }
+        }
+      }
+    },
+    "Nur ausgewählte": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only selected ones"
           }
         }
       }
@@ -8783,6 +9373,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Only if you are sure: %@ is added to the relationship “%@” and counts as genuine from then on"
+          }
+        }
+      }
+    },
+    "Nächster Versuch %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next try %@"
           }
         }
       }
@@ -9088,6 +9688,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Password"
+          }
+        }
+      }
+    },
+    "Passwort nicht lesbar – bitte neu eintragen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password not readable – please enter it again"
           }
         }
       }
@@ -9404,6 +10014,16 @@
         }
       }
     },
+    "Regeln sichern …": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Rules …"
+          }
+        }
+      }
+    },
     "Regeln: %lld Mails bereit (Aufräumen › Vorschläge oder Einstellungen › Regeln)": {
       "localizations": {
         "en": {
@@ -9420,6 +10040,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Travel"
+          }
+        }
+      }
+    },
+    "Ruft gerade ab …": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetching …"
           }
         }
       }
@@ -9706,6 +10336,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Check spam"
+          }
+        }
+      }
+    },
+    "Spam und Papierkorb ruft der Server nie ab.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server never fetches spam and trash."
           }
         }
       }
@@ -10020,6 +10660,46 @@
         }
       }
     },
+    "Token": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token"
+          }
+        }
+      }
+    },
+    "Trennen und Token löschen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect and Delete Token"
+          }
+        }
+      }
+    },
+    "Trennen …": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect …"
+          }
+        }
+      }
+    },
+    "Trockenlauf: Der Server schreibt nur auf, was er übergeben würde%@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dry run: the server only writes down what it would hand over%@."
+          }
+        }
+      }
+    },
     "Umlaute und ß sind egal (mueller findet Müller) – außer bei den exakten Feldern sender: domain: konto: ordner: label: listid:, wo nur Groß/klein egal ist. Ein Tippfehler in einem Feldwert bricht die Suche ab – damit er eine Trefferliste nie vergrößert.": {
       "localizations": {
         "en": {
@@ -10100,6 +10780,26 @@
         }
       }
     },
+    "Unter diesem Kürzel liegen im Archiv schon Mails eines anderen Postfachs – bitte ein neues Kürzel wählen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The archive already holds mails of another mailbox under this name – please choose a new one."
+          }
+        }
+      }
+    },
+    "Unter dieser Adresse antwortet kein passender MailKeeper-Server – vielleicht hat er eine andere Version als die App.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching MailKeeper server answers at this address – it may have a different version than the app."
+          }
+        }
+      }
+    },
     "Unterbrochener Auftrag: %@ (%lld offen) – fortsetzen …": {
       "localizations": {
         "de": {
@@ -10142,6 +10842,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connect a mailbox, and “Fetch” copies its mail here. Or read in mail you already have: Maildir, mbox (Google Takeout too) or .eml."
+          }
+        }
+      }
+    },
+    "Verbinden": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
           }
         }
       }
@@ -10230,6 +10940,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Test connection"
+          }
+        }
+      }
+    },
+    "Verbindung zum Server trennen?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect from the server?"
           }
         }
       }
@@ -10592,6 +11312,16 @@
         }
       }
     },
+    "Was schon in Paperless liegt, bleibt dort.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is already in Paperless stays there."
+          }
+        }
+      }
+    },
     "Webinhalt oder Link-Datei: MailKeeper zeigt den Quelltext und führt nichts aus.": {
       "localizations": {
         "en": {
@@ -10842,6 +11572,16 @@
         }
       }
     },
+    "Zertifikat (SHA-256):": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate (SHA-256):"
+          }
+        }
+      }
+    },
     "Zertifikat der Bridge (SHA-256):": {
       "localizations": {
         "en": {
@@ -10928,6 +11668,16 @@
         }
       }
     },
+    "Zuletzt vollständig %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last complete %@"
+          }
+        }
+      }
+    },
     "Zur Gruppe": {
       "localizations": {
         "en": {
@@ -10994,6 +11744,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Back where fetched or imported"
+          }
+        }
+      }
+    },
+    "Zurücksetzen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset"
           }
         }
       }
@@ -11204,6 +11964,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "clean up delete remove completely server archive trash period grace period restore export filing rules groups"
+          }
+        }
+      }
+    },
+    "aus der Konfiguration des Servers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "from the server's configuration"
           }
         }
       }
@@ -11556,6 +12326,16 @@
         }
       }
     },
+    "gespeichert – leer lassen, um es zu behalten": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stored – leave empty to keep it"
+          }
+        }
+      }
+    },
     "gespeichert – leer lassen, um ihn zu behalten": {
       "localizations": {
         "en": {
@@ -11812,6 +12592,26 @@
         }
       }
     },
+    "leer = alle, z. B. -is:junk -is:list": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "empty = all, e.g. -is:junk -is:list"
+          }
+        }
+      }
+    },
+    "leer = wie oben": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "empty = as above"
+          }
+        }
+      }
+    },
     "leer lassen = alle": {
       "localizations": {
         "en": {
@@ -12032,6 +12832,16 @@
         }
       }
     },
+    "nicht auf dem Mailserver": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not on the mail server"
+          }
+        }
+      }
+    },
     "nicht verfügbar": {
       "localizations": {
         "en": {
@@ -12092,6 +12902,16 @@
         }
       }
     },
+    "nur %lld Ordner": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "only %lld folders"
+          }
+        }
+      }
+    },
     "nur auf deinen Befehl, mit Plan": {
       "localizations": {
         "en": {
@@ -12118,6 +12938,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "open – no rule matches"
+          }
+        }
+      }
+    },
+    "ohne %lld Ordner": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "without %lld folders"
           }
         }
       }

@@ -200,6 +200,7 @@ gespeichert; eine Konversation deckt die neuesten **25** Nachrichten ab.
 | **Gedächtnis** | Notizen, Begriffe, Beispiele ansehen, schreiben, vergessen; Export/Import als JSON |
 | **Beziehungen** | bestätigt / Vorschläge / abgelehnt; öffentliche Adressen |
 | **Regeln** | Suche + Aktion; Vorschläge aus Wiederholungen |
+| **Server** | einen eigenen `mailkeeperd` einrichten: Konten je Person, Ordner, Regeln für Paperless, Stand des letzten Abrufs; „Jetzt abrufen“ ([Handbuch](handbuch/11-server.md)) |
 | **Messung** | Gold-Set labeln und messen |
 
 Das Zeitlimit für KI-Anfragen (120 s) steht nur in `ai.json`, nicht in der Oberfläche.

@@ -8,6 +8,7 @@ struct MailKeeperApp: App {
     @State private var model = AppModel()
     @State private var tour = IntroTour()
     @State private var setup = SetupAssistant()
+    @State private var server = ServerModel()
 
     var body: some Scene {
         Window("MailKeeper", id: "main") {
@@ -31,6 +32,8 @@ struct MailKeeperApp: App {
                     .tabItem { Label("Beziehungen", systemImage: "building.2") }
                 RuleSettings(model: model)
                     .tabItem { Label("Regeln", systemImage: "list.bullet.rectangle") }
+                ServerSettings(server: server)
+                    .tabItem { Label("Server", systemImage: "server.rack") }
                 GoldSettings(model: model)
                     .tabItem { Label("Messung", systemImage: "gauge.with.dots.needle.50percent") }
             }

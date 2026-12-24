@@ -14,6 +14,7 @@ In der Reihenfolge, in der man es braucht. Die ersten drei Kapitel reichen, um l
 | 8 | [Nach Bedeutung suchen und zusammenfassen](08-bedeutung-und-zusammenfassung.md) | Vektorsuche, Alltagssprache, Zusammenfassungen |
 | 9 | [Sicherheit und Datenschutz](09-sicherheit-und-datenschutz.md) | Was wohin geht, Sandbox, und die Grenzen |
 | 10 | [Die Kommandozeile `mkctl`](10-kommandozeile.md) | Skripte, große Importe, nächtliche Läufe |
+| 11 | [Einen MailKeeper-Server einrichten](11-server.md) | Nur mit eigenem `mailkeeperd`: Konten, Ordner und Paperless-Regeln von der App aus |
 
 **In der App:** **⌘?** öffnet die Hilfe im Programm — dieselben Themen in Kurzform und
 durchsuchbar, mit einem Link hierher. Einrichtung und Rundgang vom ersten Start holst du über

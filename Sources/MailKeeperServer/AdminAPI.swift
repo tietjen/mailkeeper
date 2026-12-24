@@ -16,7 +16,9 @@ import MailKeeperKit
 ///     PUT    /v1/people/{person}/accounts/{id}/password    set it; nothing reads it back
 ///     POST   /v1/people/{person}/accounts/{id}/certificate the server's fingerprint, no login
 ///     POST   /v1/people/{person}/accounts/{id}/folders     sign in and list the folders
+///            both also with {"settings": …, "password": …}: an account not saved yet
 ///     PUT    /v1/export                                    the export rules
+///     POST   /v1/export/preview                            what these rules would change, in numbers
 ///     POST   /v1/run                                       fetch now
 ///
 /// PUT and DELETE need `If-Match: <revision>`. Setting up is not reading: there is no call that
@@ -26,6 +28,8 @@ public struct AdminAPI: Sendable {
         public var name: String
         /// The account's settings would fetch it.
         public var selected: Bool
+        /// It can be fetched at all: not the spam folder, the trash or a view of everything.
+        public var available: Bool
     }
 
     public static let minimumTokenLength = 32
@@ -41,8 +45,11 @@ public struct AdminAPI: Sendable {
     var certificate: @Sendable (AccountConfig) async throws -> String = { try await SyncCoordinator.certificateFingerprint(for: $0) }
     var folders: @Sendable (AccountConfig, CredentialStore) async throws -> [Folder] = { account, credentials in
         let check = try await SyncCoordinator.check(account, credentials: credentials)
-        let selected = Set(check.selected.map(\.name))
-        return check.mailboxes.map { Folder(name: $0.name, selected: selected.contains($0.name)) }
+        var open = account.policy
+        open.include = nil
+        open.exclude = []
+        let selected = Set(check.selected.map(\.name)), available = Set(open.select(check.mailboxes).map(\.name))
+        return check.mailboxes.map { Folder(name: $0.name, selected: selected.contains($0.name), available: available.contains($0.name)) }
     }
 
     public init(state: AdminState, trigger: RunTrigger, settings: AdminSettings, token: String, statusFile: String,
@@ -104,6 +111,8 @@ public struct AdminAPI: Sendable {
         case ("PUT", 2, "v1") where path[1] == "export":
             try await state.putExport(try Self.decode(ExportRules.self, request.body), revision: revision)
             return try await currentState()
+        case ("POST", 3, "v1") where path[1] == "export" && path[2] == "preview":
+            return try Self.json(200, try await preview(try Self.decode(ExportRules.self, request.body)))
         case ("POST", 2, "v1") where path[1] == "run":
             await trigger.request()
             return try Self.json(202, ["requested": true])
@@ -133,33 +142,51 @@ public struct AdminAPI: Sendable {
             try await state.setPassword(password, account: id, person: person, revision: revision)
             return try await currentState()
         case ("POST", "certificate"):
-            let account = try await state.account(id, person: person)
+            let account = try await target(id, person: person, body: body).account
             guard account.security != .tls else {
                 throw AdminError(422, "invalid", "with tls the certificate is checked against the system's authorities, there is nothing to confirm")
             }
             let fingerprint = try await probe("\(person)/\(id)") { try await certificate(account) }
             return try Self.json(200, ["fingerprint": fingerprint])
         case ("POST", "folders"):
-            return try Self.json(200, ["folders": try await listFolders(id, person: person)])
+            return try Self.json(200, ["folders": try await listFolders(id, person: person, body: body)])
         default:
             throw AdminError(404, "not_found", "no such call")
         }
     }
 
-    /// A sign-in with the stored password. It keeps out while the server waits after a refused
+    /// The saved account, or — with a body — one the app is still setting up, and the password
+    /// typed for it.
+    private func target(_ id: String, person: String, body: Data) async throws -> (account: AccountConfig, draft: Bool, password: String?) {
+        guard !body.isEmpty else { return (try await state.account(id, person: person), false, nil) }
+        let draft = try Self.decode(DraftBody.self, body)
+        guard draft.settings.id == id else { throw AdminError(422, "invalid", "the account's id must be the one in the path") }
+        let account = try await state.draft(draft.settings, person: person)
+        return (account, true, try draft.password.map { try AdminState.usable($0, for: account) })
+    }
+
+    /// A sign-in with the stored password, or one typed for a draft. It keeps out while the server waits after a refused
     /// login, and after one refused here until the password changes or five minutes pass: a
     /// button pressed in anger must not get the address banned.
-    private func listFolders(_ id: String, person: String) async throws -> [Folder] {
+    private func listFolders(_ id: String, person: String, body: Data) async throws -> [Folder] {
         let key = "\(person)/\(id)"
-        let account = try await state.account(id, person: person)
+        let (account, draft, typed) = try await target(id, person: person, body: body)
         let secretKey = CredentialStore.key(for: account)
+        if case .startTLSPinned(nil) = account.security {
+            throw AdminError(409, "certificate_unconfirmed", "confirm the server's certificate first (fingerprint)")
+        }
+        if let typed {
+            return try await probe(key, secret: sha256Hex(Data("\(secretKey)|\(typed)".utf8))) {
+                try await folders(account, CredentialStore(backend: TypedSecret(value: Data(typed.utf8))))
+            }
+        }
+        if draft, try await !state.passwordFits(account, person: person) {
+            throw AdminError(409, "no_password", "the stored password belongs to other settings — type it again")
+        }
         switch try state.secrets.source(key: secretKey) {
         case .none: throw AdminError(409, "no_password", "no password is set")
         case .unreadable: throw AdminError(409, "password_unreadable", "the stored password does not open — set it again")
         case .mounted, .stored: break
-        }
-        if case .startTLSPinned(nil) = account.security {
-            throw AdminError(409, "certificate_unconfirmed", "confirm the server's certificate first (fingerprint)")
         }
         let changed = state.secrets.modified(key: secretKey)
         if ServerStatus.load(from: statusURL).waiting(key, now: Date(), secretModified: changed) != nil {
@@ -186,6 +213,17 @@ public struct AdminAPI: Sendable {
             log("admin: [\(key)] Verbindungstest: \(Daemon.clean(error))")
             throw AdminError(502, "mail_server", "no usable connection to the mail server — the server's log says why")
         }
+    }
+
+    /// One at a time, on a thread of its own: it reads mail for up to `ExportPreview.budget`.
+    private func preview(_ rules: ExportRules) async throws -> ExportPreview {
+        let (now, then) = try await state.draft(rules)
+        try await probes.enter("preview", secret: nil)
+        let result = await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async { [log] in done.resume(returning: ExportPreview(now: now, then: then, log: log)) }
+        }
+        await probes.leave("preview", refused: nil)
+        return result
     }
 
     private func currentState(status code: Int = 200) async throws -> HTTPResponse {
@@ -228,6 +266,34 @@ private struct PasswordBody: Decodable {
         try requireKnownKeys(decoder, CodingKeys.self, in: "password")
         password = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .password)
     }
+}
+
+/// An account not saved yet, for the connection test.
+struct DraftBody: Codable {
+    var settings: ServerConfig.AccountSpec
+    var password: String?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case settings, password }
+
+    init(settings: ServerConfig.AccountSpec, password: String?) {
+        self.settings = settings
+        self.password = password
+    }
+
+    init(from decoder: Decoder) throws {
+        try requireKnownKeys(decoder, CodingKeys.self, in: "draft")
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(settings: try c.decode(ServerConfig.AccountSpec.self, forKey: .settings), password: try c.decodeIfPresent(String.self, forKey: .password))
+    }
+}
+
+/// The one password typed for a connection test; it is never stored.
+private struct TypedSecret: SecretBackend {
+    let value: Data
+    func write(_: Data, key _: String, label _: String, description _: String) throws { throw AccountError.readOnlySecretStore }
+    func read(key _: String) throws -> Data? { value }
+    func exists(key _: String) throws -> Bool { true }
+    func delete(key _: String) throws { throw AccountError.readOnlySecretStore }
 }
 
 /// One connection per account at a time, four in all, and none with a password just refused.

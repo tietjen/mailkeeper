@@ -84,6 +84,8 @@ dependencies += [
 targets += [
     .executableTarget(name: "MailKeeperGUI", dependencies: [
         "MailKeeperKit", "MailKeeperIMAP", "MailKeeperAI",
+        // for AdminClient and the types it decodes (ADR-0020); the app starts nothing of the server
+        "MailKeeperServer",
         .product(name: "Sparkle", package: "Sparkle"),
     ]),
     // PDFKit lives here and is linked only into the service, never into the app.

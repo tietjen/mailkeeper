@@ -3,6 +3,15 @@
 Diese Datei hält fest, was sich für Benutzerinnen und Benutzer ändert. Die Entscheidungen
 dahinter stehen in [docs/adr/](docs/adr/).
 
+## [Unveröffentlicht]
+
+- **Einstellungen › Server:** Wer einen eigenen MailKeeper-Server (`mailkeeperd`) betreibt,
+  richtet ihn jetzt in der App ein: Konten je Person, welche Ordner er abruft und welche Anhänge
+  er an Paperless übergibt. Die App prüft die Anmeldung und zeigt die Ordner, **bevor** ein Konto
+  gespeichert wird, und nennt vor dem Sichern der Paperless-Regeln, wie viele Dokumente dazukämen.
+  Passwörter lassen sich setzen, aber nicht auslesen. Beschrieben in
+  [Kapitel 11](docs/handbuch/11-server.md) des Handbuchs.
+
 ## [0.3.2] — 2026-11-23
 
 Der Abruf übersteht Ordner, aus denen über die Jahre viel gelöscht wurde.

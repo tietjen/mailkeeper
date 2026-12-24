@@ -167,16 +167,36 @@ public actor AdminState {
     @discardableResult
     func putAccount(_ spec: ServerConfig.AccountSpec, person: String, revision: String?) throws -> Bool {
         try requireRevision(revision)
+        let old = try accounts(of: person).first { $0.id == spec.id }
+        try commit(try proposal(spec, person: person))
+        if let old { try forgetPassword(of: old, now: spec) }
+        return old == nil
+    }
+
+    /// The state with this account in it — every check but the last one, `validated`.
+    private func proposal(_ spec: ServerConfig.AccountSpec, person: String) throws -> ManagedConfig {
         try Self.check(spec)
         var accounts = try accounts(of: person)
-        let old = accounts.first { $0.id == spec.id }
-        try refuseOtherMailbox(spec, current: old, person: person)
+        try refuseOtherMailbox(spec, person: person)
         if let i = accounts.firstIndex(where: { $0.id == spec.id }) { accounts[i] = spec } else { accounts.append(spec) }
         var next = managed
         next.people[person] = accounts
-        try commit(next)
-        if let old { try forgetPassword(of: old, now: spec) }
-        return old == nil
+        return next
+    }
+
+    /// An account as the app would save it, checked the same way and not saved: folders are
+    /// chosen before the first run fetches them all.
+    func draft(_ spec: ServerConfig.AccountSpec, person: String) throws -> AccountConfig {
+        try validated(try proposal(spec, person: person))
+        return try spec.accountConfig()
+    }
+
+    /// Whether the password in use may go to `draft`: only to the server it was set for, proving
+    /// itself the same way. Otherwise a draft would be a way to have it sent elsewhere.
+    func passwordFits(_ draft: AccountConfig, person: String) throws -> Bool {
+        guard let spec = try accounts(of: person).first(where: { $0.id == draft.id }) else { return false }
+        let saved = try spec.accountConfig()
+        return CredentialStore.key(for: saved) == CredentialStore.key(for: draft) && !Self.otherProof(saved, draft)
     }
 
     /// No longer fetched, and its stored password goes. What was archived stays (ADR-0015).
@@ -195,19 +215,32 @@ public actor AdminState {
     func setPassword(_ password: String, account id: String, person: String, revision: String?) throws {
         try requireRevision(revision)
         let account = try account(id, person: person)
+        try CredentialStore(backend: secrets).save(try Self.usable(password, for: account), for: account)
+    }
+
+    static func usable(_ password: String, for account: AccountConfig) throws -> String {
         let clean = account.normalizedPassword(password)
         guard (1...1_024).contains(clean.utf8.count), !clean.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
             throw AdminError(422, "invalid", "a password is one line of 1 to 1024 bytes")
         }
-        try CredentialStore(backend: secrets).save(clean, for: account)
+        return clean
     }
 
     func putExport(_ rules: ExportRules, revision: String?) throws {
         try requireRevision(revision)
+        try commit(try proposal(rules))
+    }
+
+    private func proposal(_ rules: ExportRules) throws -> ManagedConfig {
         guard base.paperless != nil else { throw AdminError(404, "not_found", "this server exports nothing (no paperless section)") }
         var next = managed
         next.export = rules
-        try commit(next)
+        return next
+    }
+
+    /// The configuration now and with these rules, for `ExportPreview`.
+    func draft(_ rules: ExportRules) throws -> (now: ServerConfig, then: ServerConfig) {
+        (try effective(), try validated(try proposal(rules)))
     }
 
     // MARK: Reading
@@ -246,30 +279,39 @@ public actor AdminState {
 
     /// Checked as a whole before anything is written: a state on disk always starts.
     private func commit(_ next: ManagedConfig) throws {
-        do { _ = try Self.effective(base, next) } catch let error as ConfigError { throw AdminError(422, "invalid", error.description) }
+        try validated(next)
         guard next != managed else { return }
         try replaceDurably(try next.encoded(), at: file)
         managed = next
         revision = try Self.revision(of: next)
     }
 
+    @discardableResult
+    private func validated(_ next: ManagedConfig) throws -> ServerConfig {
+        do { return try Self.effective(base, next) } catch let error as ConfigError { throw AdminError(422, "invalid", error.description) }
+    }
+
+    /// The server proves itself differently than before: another pin, another kind of TLS.
+    /// Confirming a certificate for the first time is no such change.
+    private static func otherProof(_ before: AccountConfig, _ now: AccountConfig) -> Bool {
+        before.security != .startTLSPinned(fingerprint: nil) && now.security != before.security
+    }
+
     /// A password whose mailbox no account names any more has no reason to stay.
-    /// Nor does it go to a server that proves itself differently than when it was set (another
-    /// pin, another kind of TLS) — confirming a certificate for the first time is no such change.
+    /// Nor does it go to a server that proves itself differently than when it was set.
     /// The change itself already holds, so a file that cannot be removed is logged, not an error.
     private func forgetPassword(of old: ServerConfig.AccountSpec, now: ServerConfig.AccountSpec? = nil) throws {
         let before = try old.accountConfig(), key = CredentialStore.key(for: before)
         let used = try managed.people.values.joined().contains { CredentialStore.key(for: try $0.accountConfig()) == key }
-        var otherProof = false
-        if let now, before.security != .startTLSPinned(fingerprint: nil) { otherProof = try now.accountConfig().security != before.security }
-        guard !used || otherProof else { return }
+        let changed = try now.map { Self.otherProof(before, try $0.accountConfig()) } ?? false
+        guard !used || changed else { return }
         do { try secrets.delete(key: key) } catch { log("admin: Achtung: ein nicht mehr gebrauchtes Passwort ließ sich nicht löschen: \(type(of: error))") }
     }
 
     /// An account id is a folder in the archive's journal. Another person's address under an id
     /// with history would mix two mailboxes in it for good; a moved server (host, port) is the
     /// same mailbox.
-    private func refuseOtherMailbox(_ spec: ServerConfig.AccountSpec, current: ServerConfig.AccountSpec?, person: String) throws {
+    private func refuseOtherMailbox(_ spec: ServerConfig.AccountSpec, person: String) throws {
         guard let archive = base.people.first(where: { $0.id == person })?.archive else { return }
         let root = URL(fileURLWithPath: archive)
         guard FileManager.default.fileExists(atPath: root.appending(path: "journal/\(spec.id)").path) else { return }
