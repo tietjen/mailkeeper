@@ -6,23 +6,25 @@ import Foundation
 /// The on-disk archive (ADR-0001):
 ///
 ///     <root>/archive.json      format marker
-///     <root>/blobs/aa/bb/<sha256>.eml
+///     <root>/blobs/aa/<sha256>.eml      format 2 (ADR-0021); format 1: blobs/aa/bb/<sha256>.eml
 ///     <root>/journal/<account>/<yyyy-mm>.jsonl
 ///     <root>/index.sqlite      rebuildable projection
 ///     <root>/tmp/              staging for atomic writes
 ///     <root>/.lock             held by the one writing process
 public struct ArchiveLayout: Sendable {
-    public static let formatVersion = 1
+    /// What new archives get. Older ones keep the format they were created with.
+    public static let formatVersion = 2
 
     public let root: URL
+    /// The archive's own format, from its marker.
+    public let format: Int
     public var blobsURL: URL { root.appending(path: "blobs", directoryHint: .isDirectory) }
     public var journalURL: URL { root.appending(path: "journal", directoryHint: .isDirectory) }
     public var tmpURL: URL { root.appending(path: "tmp", directoryHint: .isDirectory) }
     public var indexURL: URL { root.appending(path: "index.sqlite") }
-    var markerURL: URL { root.appending(path: "archive.json") }
     var lockURL: URL { root.appending(path: ".lock") }
 
-    public var blobs: BlobStore { BlobStore(root: blobsURL, tmp: tmpURL) }
+    public var blobs: BlobStore { BlobStore(root: blobsURL, tmp: tmpURL, nested: format < 2) }
 
     private struct Marker: Codable {
         var format: Int
@@ -30,28 +32,32 @@ public struct ArchiveLayout: Sendable {
         var app: String
     }
 
+    private static func markerURL(_ root: URL) -> URL { root.appending(path: "archive.json") }
+
+    private static func existing(marker: Data, root: URL) throws -> ArchiveLayout {
+        guard let marker = try? JSONDecoder().decode(Marker.self, from: marker) else {
+            throw ArchiveError.notAnArchive(path: root.path)
+        }
+        guard marker.format <= formatVersion else { throw ArchiveError.unsupportedFormat(marker.format) }
+        let layout = ArchiveLayout(root: root, format: marker.format)
+        guard layout.blobs.matchesDisk() else { throw ArchiveError.layoutMismatch(path: root.path) }
+        return layout
+    }
+
     /// An existing archive, opened without touching it: reads the marker and checks the format,
     /// creates no folder and changes no mode (a reader beside the writer, ADR-0017; `open`
     /// tightens and creates what it owns, which a read-only reader must not).
     public static func openExisting(at root: URL) throws -> ArchiveLayout {
-        let layout = ArchiveLayout(root: root)
-        guard let data = try? Data(contentsOf: layout.markerURL),
-              let marker = try? JSONDecoder().decode(Marker.self, from: data) else {
-            throw ArchiveError.notAnArchive(path: root.path)
-        }
-        guard marker.format <= formatVersion else { throw ArchiveError.unsupportedFormat(marker.format) }
-        return layout
+        guard let data = try? Data(contentsOf: markerURL(root)) else { throw ArchiveError.notAnArchive(path: root.path) }
+        return try existing(marker: data, root: root)
     }
 
     /// Opens an archive, creating it when `create` is set and the folder holds no archive yet.
     public static func open(at root: URL, create: Bool) throws -> ArchiveLayout {
-        let layout = ArchiveLayout(root: root)
+        let layout: ArchiveLayout
         let fm = FileManager.default
-        if let data = try? Data(contentsOf: layout.markerURL) {
-            guard let marker = try? JSONDecoder().decode(Marker.self, from: data) else {
-                throw ArchiveError.notAnArchive(path: root.path)
-            }
-            guard marker.format <= formatVersion else { throw ArchiveError.unsupportedFormat(marker.format) }
+        if let data = try? Data(contentsOf: markerURL(root)) {
+            layout = try existing(marker: data, root: root)
         } else {
             guard create else { throw ArchiveError.notAnArchive(path: root.path) }
             // Refuse to turn an unrelated, non-empty folder into an archive.
@@ -61,7 +67,9 @@ public struct ArchiveLayout: Sendable {
             let marker = Marker(format: formatVersion, created: Date().timeIntervalSince1970, app: "MailKeeper")
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try writeDurably(try enc.encode(marker), to: layout.markerURL)
+            try writeDurably(try enc.encode(marker), to: markerURL(root))
+            fsyncDirectory(root)  // the marker says where the mails are: durable before the first one
+            layout = ArchiveLayout(root: root, format: formatVersion)
         }
         for dir in [layout.root, layout.blobsURL, layout.journalURL, layout.tmpURL] {
             try makePrivateDirectory(dir)

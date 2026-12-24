@@ -1,6 +1,6 @@
 # ADR-0001: Archive format — raw .eml blobs, metadata journal, SQLite as a projection
 
-- Status: accepted (TJ, 2026-10-10)
+- Status: accepted (TJ, 2026-10-10); blob path of new archives changed by [ADR-0021](0021-icloud-drive-load.md)
 - Deciders: TJ
 
 ## Context

@@ -11,6 +11,11 @@ dahinter stehen in [docs/adr/](docs/adr/).
   gespeichert wird, und nennt vor dem Sichern der Paperless-Regeln, wie viele Dokumente dazukämen.
   Passwörter lassen sich setzen, aber nicht auslesen. Beschrieben in
   [Kapitel 11](docs/handbuch/11-server.md) des Handbuchs.
+- **Weniger Last in iCloud Drive:** Neue Archive legen ihre Mails in höchstens 256 Unterordnern ab
+  statt fast jede in einem eigenen. Das spart beim Abruf rund ein Drittel der Rechenzeit, die
+  macOS fürs Hochladen braucht. Vorhandene Archive funktionieren unverändert weiter. Ein neues
+  Archiv lässt sich mit Version 0.3.2 und älter nicht öffnen. Was ein Archiv in iCloud Drive bedeutet, steht in
+  [Kapitel 1](docs/handbuch/01-archiv-einrichten.md#in-icloud-drive).
 
 ## [0.3.2] — 2026-11-23
 

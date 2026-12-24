@@ -4646,6 +4646,16 @@
         }
       }
     },
+    "Die Formatangabe in archive.json passt nicht zu den Ordnern unter blobs/ (%@). MailKeeper öffnet das Archiv nicht, damit keine Mail als fehlend gilt. Stelle die ursprüngliche archive.json wieder her, etwa aus dem Backup.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The format in archive.json does not match the folders below blobs/ (%@). MailKeeper does not open the archive, so that no mail counts as missing. Restore the original archive.json, for example from the backup."
+          }
+        }
+      }
+    },
     "Die KI": {
       "localizations": {
         "en": {

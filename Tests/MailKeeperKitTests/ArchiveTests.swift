@@ -42,6 +42,86 @@ struct ArchiveCoreTests {
         #expect(try layout.blobs.verify(first.sha256) == false)
     }
 
+    /// ADR-0021: one folder level, so a synced folder holds hardly more items than mails.
+    @Test func newArchivesStoreMailsInAtMost256Folders() throws {
+        let root = tempDir().appending(path: "flat")
+        let layout = try ArchiveLayout.open(at: root, create: true)
+        #expect(layout.format == 2)
+        let sha = try layout.blobs.put(sampleMessage(id: "<f@x>", subject: "flat")).sha256
+        let path = root.appending(path: "blobs/\(sha.prefix(2))/\(sha).eml").path
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: layout.tmpURL.path).isEmpty)
+        #expect(try ArchiveLayout.openExisting(at: root).blobs.verify(sha))
+    }
+
+    /// An archive from before ADR-0021 keeps its layout and its marker, whoever opens it.
+    @Test func archivesOfFormat1KeepWorkingUnchanged() async throws {
+        let root = tempDir().appending(path: "old"), fm = FileManager.default
+        let old = sampleMessage(id: "<old@x>", subject: "old"), sha = sha256Hex(old)
+        let folder = root.appending(path: "blobs/\(sha.prefix(2))/\(sha.dropFirst(2).prefix(2))")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try old.write(to: folder.appending(path: "\(sha).eml"))
+        let marker = Data(#"{"app":"MailKeeper","created":1,"format":1}"#.utf8)
+        try marker.write(to: root.appending(path: "archive.json"))
+
+        let layout = try ArchiveLayout.open(at: root, create: true)
+        #expect(layout.format == 1)
+        #expect(try ArchiveLayout.openExisting(at: root).blobs.read(sha) == old)
+        #expect(try layout.blobs.put(old).isNew == false)  // found, not stored a second time
+
+        let writer = try ArchiveWriter(layout: layout)
+        let new = sampleMessage(id: "<new@x>", subject: "new"), newSHA = sha256Hex(new)
+        _ = try await writer.ingest([(old, LocationInfo(account: "a", mailbox: "INBOX", uidValidity: 1, uid: 1)),
+                                     (new, LocationInfo(account: "a", mailbox: "INBOX", uidValidity: 1, uid: 2))])
+        #expect(fm.fileExists(atPath: root.appending(path: "blobs/\(newSHA.prefix(2))/\(newSHA.dropFirst(2).prefix(2))/\(newSHA).eml").path))
+        let report = try await writer.rebuildIndex()
+        #expect(report.locations == 2 && report.missingBlobs.isEmpty)
+        #expect(try await writer.verifyBlobs().isEmpty)
+        // export and purge find the file in its two levels, too
+        let reader = try ArchiveReader(layout: ArchiveLayout.openExisting(at: root), readOnly: true)
+        let items = try reader.exportItems(MessageFilter())
+        let exported = try await ArchiveExporter(blobs: layout.blobs).export(items, format: .eml, to: tempDir())
+        #expect(exported.exported == 2 && exported.problems.isEmpty)
+        _ = try await writer.markGone(account: "a", mailbox: "INBOX", uidValidity: 1, uids: [1])
+        let identity = try ArchiveTrashTests.identity(reader, "old")
+        #expect(try await writer.trash([identity]) == 1)
+        #expect(try await writer.purge([identity]).blobs == 1)
+        #expect(!fm.fileExists(atPath: folder.appending(path: "\(sha).eml").path))
+        #expect(try Data(contentsOf: root.appending(path: "archive.json")) == marker)
+    }
+
+    /// A marker that contradicts the folders (a sync conflict between two Macs) is refused:
+    /// otherwise every mail would count as missing and a rebuild would swap in an empty index.
+    @Test(arguments: [1, 2]) func refusesAMarkerThatContradictsTheFolders(format: Int) throws {
+        let root = tempDir().appending(path: "mixed"), sha = sha256Hex(Data("x".utf8))
+        let folder = root.appending(path: format == 1 ? "blobs/\(sha.prefix(2))" : "blobs/\(sha.prefix(2))/\(sha.dropFirst(2).prefix(2))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appending(path: "\(sha).eml"))
+        try Data("{\"app\":\"MailKeeper\",\"created\":1,\"format\":\(format)}".utf8).write(to: root.appending(path: "archive.json"))
+        #expect(throws: ArchiveError.self) { _ = try ArchiveLayout.open(at: root, create: true) }
+        #expect(throws: ArchiveError.self) { _ = try ArchiveLayout.openExisting(at: root) }
+    }
+
+    /// What a purge, the Finder and a sync conflict leave behind says nothing about the format.
+    @Test(arguments: [1, 2]) func leftoversDoNotMakeAnArchiveUnreadable(format: Int) throws {
+        let root = tempDir().appending(path: "left"), blobs = root.appending(path: "blobs"), fm = FileManager.default
+        for folder in ["00", "ab 2"] + (format == 1 ? ["01/02"] : []) {
+            try fm.createDirectory(at: blobs.appending(path: folder), withIntermediateDirectories: true)
+        }
+        for file in [".DS_Store", "00/.DS_Store", "00/\(sha256Hex(Data())) 2.eml"] { try Data().write(to: blobs.appending(path: file)) }
+        try Data("{\"app\":\"MailKeeper\",\"created\":1,\"format\":\(format)}".utf8).write(to: root.appending(path: "archive.json"))
+        #expect(try ArchiveLayout.open(at: root, create: false).format == format)
+        #expect(try ArchiveLayout.openExisting(at: root).format == format)
+    }
+
+    @Test func refusesANewerFormat() throws {
+        let root = tempDir().appending(path: "newer")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(#"{"app":"MailKeeper","created":1,"format":3}"#.utf8).write(to: root.appending(path: "archive.json"))
+        #expect(throws: ArchiveError.self) { _ = try ArchiveLayout.open(at: root, create: true) }
+        #expect(throws: ArchiveError.self) { _ = try ArchiveLayout.openExisting(at: root) }
+    }
+
     @Test func refusesForeignFolderAndIsLockedForASecondWriter() throws {
         let dir = tempDir()
         try Data("x".utf8).write(to: dir.appending(path: "foreign.txt"))

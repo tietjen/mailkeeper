@@ -61,6 +61,9 @@ Die Verschlüsselung kommt deshalb von darunter: **FileVault** oder ein verschl�
 Liegt das Archiv auf einem unverschlüsselten Laufwerk, sagt MailKeeper das. Für eine externe
 Platte oder einen USB-Stick heißt das: vorher ein verschlüsseltes Volume anlegen.
 
+Liegt das Archiv in **iCloud Drive**, lädt macOS die Mails zu Apple hoch. Was das bedeutet, steht
+in [Kapitel 1](01-archiv-einrichten.md#in-icloud-drive).
+
 Die Dateirechte setzt MailKeeper selbst: 0600 für seine Dateien, 0700 für Ordner, die es
 anlegt.
 
