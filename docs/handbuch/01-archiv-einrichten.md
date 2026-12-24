@@ -90,6 +90,35 @@ geschrieben wurden — das kommt Time Machine und restic entgegen.
 **Auf einer externen Platte?** Geht, aber MailKeeper meldet „Das gewählte Archiv ist nicht
 erreichbar. Ist das Laufwerk angeschlossen?“, wenn sie fehlt.
 
+### In iCloud Drive
+
+Liegt das Archiv in einem Ordner, den iCloud Drive synchronisiert, lädt macOS es mit hoch. Das
+gilt auch für „Dokumente“ und „Schreibtisch“, wenn du sie in den iCloud-Einstellungen
+eingeschaltet hast. Das funktioniert, und du solltest dabei Folgendes wissen:
+
+- **Der erste Abruf macht Arbeit.** Jede Mail ist eine eigene Datei, und macOS verarbeitet jede
+  einzeln. Nach einigen tausend neuen Mails laufen `fileproviderd` und `bird` eine Weile auf
+  hoher Last, auch noch nach dem Ende des Abrufs. Das hört von selbst auf. Die paar Mails eines
+  normalen Tages fallen kaum auf.
+- **Neue Archive belasten iCloud weniger.** Archive, die mit einer Version nach 0.3.2 angelegt
+  wurden, kommen mit höchstens 256 Unterordnern für die Mails aus. In älteren sind es bis zu
+  65.000, anfangs fast für jede Mail ein eigener. Sie funktionieren unverändert weiter und werden nicht umgebaut.
+- **Immer nur ein Mac zur selben Zeit.** Die Sperre, die zwei Programme voneinander fernhält,
+  wirkt nur auf einem Mac. Arbeiten zwei Macs mit demselben Archiv, kann der Suchindex kaputtgehen.
+  Beende MailKeeper auf dem einen Mac und warte, bis iCloud dort fertig hochgeladen und auf dem
+  anderen fertig geladen hat.
+- **Ist der Index beschädigt,** baut `mkctl --archive <Archiv> rebuild-index` ihn neu. Mails und
+  deine Entscheidungen bleiben erhalten. KI-Einordnungen, Vektoren und der Text aus PDF-Anhängen
+  werden danach neu berechnet. Der Neubau liest jede Mail: Sind welche ausgelagert (nächster
+  Punkt), brauchst du dafür eine Internetverbindung, sonst fehlen sie im neuen Index.
+- **„Mac-Speicher optimieren“** kann Mails auslagern. MailKeeper kann sie dann erst lesen, wenn
+  macOS sie wieder geladen hat, und
+  `mkctl --archive <Archiv> verify` lädt alle zurück. Ohne
+  Internetverbindung meldet es ausgelagerte Mails als beschädigt.
+- **Die Mails liegen dann auch bei Apple.** Ende-zu-Ende-verschlüsselt sind sie dort nur mit dem
+  „Erweiterten Datenschutz“ für iCloud.
+- **iCloud ist kein Backup.** Was du hier löschst, verschwindet auch dort.
+
 ## Was drin liegt
 
 ```

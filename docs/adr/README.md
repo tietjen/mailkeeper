@@ -22,6 +22,7 @@
 | [0018](0018-mail-web-view.md) | The web view of a mail | proposed |
 | [0019](0019-paperless-upload.md) | Uploading attachments to Paperless | proposed |
 | [0020](0020-admin-api.md) | The admin API: setting the server up from the app | proposed |
+| [0021](0021-icloud-drive-load.md) | Archives in iCloud Drive: one folder level for blobs (format 2) | proposed |
 
 Evidence for 0001–0004 and 0007: [spike results](../spikes/README.md).
 

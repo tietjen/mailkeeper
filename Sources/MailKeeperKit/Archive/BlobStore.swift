@@ -11,6 +11,8 @@ public enum ArchiveError: Error, CustomStringConvertible, Sendable {
     case locked(path: String)
     case notAnArchive(path: String)
     case unsupportedFormat(Int)
+    /// `archive.json` names a format whose folders are not the ones below `blobs/`.
+    case layoutMismatch(path: String)
     /// Input the archive refuses (a message for the user, German like the UI).
     case invalid(String)
 
@@ -21,6 +23,7 @@ public enum ArchiveError: Error, CustomStringConvertible, Sendable {
         case .locked(let path): String(localized: "archive is in use by another process (\(path)) — the MailKeeper app may be importing, fetching or indexing PDFs")
         case .notAnArchive(let path): String(localized: "\(path) is not a MailKeeper archive")
         case .unsupportedFormat(let v): String(localized: "archive format \(v) is newer than this version supports")
+        case .layoutMismatch(let path): String(localized: "Die Formatangabe in archive.json passt nicht zu den Ordnern unter blobs/ (\(path)). MailKeeper öffnet das Archiv nicht, damit keine Mail als fehlend gilt. Stelle die ursprüngliche archive.json wieder her, etwa aus dem Backup.")
         case .invalid(let message): message
         }
     }
@@ -81,15 +84,37 @@ func sha256OfFile(_ path: String) throws -> String {
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
-/// Content-addressed store of raw messages: `<root>/<aa>/<bb>/<sha256>.eml`, written once,
-/// never modified (ADR-0001). Files and directories are private to the user (0600/0700).
+/// Content-addressed store of raw messages: `<root>/<aa>/<sha256>.eml`, written once, never
+/// modified (ADR-0001). Files and directories are private to the user (0600/0700).
+/// Archives of format 1 have a second folder level, `<aa>/<bb>/`: nearly a folder of its own per
+/// mail, which iCloud Drive syncs as an item like the mail itself (ADR-0021).
 public struct BlobStore: Sendable {
     public let root: URL
     let tmp: URL
+    let nested: Bool
 
-    init(root: URL, tmp: URL) {
+    init(root: URL, tmp: URL, nested: Bool) {
         self.root = root
         self.tmp = tmp
+        self.nested = nested
+    }
+
+    /// Whether the folders on disk are the ones `nested` says: one mail is enough to tell. Only
+    /// the marker decides where a mail is looked for; with the wrong one (a sync conflict, a
+    /// marker written by hand) every mail would count as missing (ADR-0021).
+    func matchesDisk() -> Bool {
+        let fm = FileManager.default
+        for folder in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where Self.isHexPair(folder) {
+            for name in (try? fm.contentsOfDirectory(atPath: root.appending(path: folder).path)) ?? [] {
+                if Self.isHexPair(name) { return nested }
+                if name.hasSuffix(".eml"), Self.isValidSHA(String(name.dropLast(4))) { return !nested }
+            }
+        }
+        return true  // no mail yet
+    }
+
+    private static func isHexPair(_ s: String) -> Bool {
+        s.utf8.count == 2 && s.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
     }
 
     /// 64 lowercase hex digits. Hashes also come from the journal and the index; a forged value
@@ -99,8 +124,8 @@ public struct BlobStore: Sendable {
     }
 
     public func url(for sha: String) -> URL {
-        let a = sha.prefix(2), b = sha.dropFirst(2).prefix(2)
-        return root.appending(path: "\(a)/\(b)/\(sha).eml", directoryHint: .notDirectory)
+        let folder = nested ? "\(sha.prefix(2))/\(sha.dropFirst(2).prefix(2))" : "\(sha.prefix(2))"
+        return root.appending(path: "\(folder)/\(sha).eml", directoryHint: .notDirectory)
     }
 
     public func contains(_ sha: String) -> Bool {

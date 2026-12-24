@@ -51,6 +51,8 @@ func cause(_ error: Error) -> String {
     switch error {
     case let e as SQLiteError: return "SQLiteError:\(e.code)"
     case let e as ArchiveSchemaMismatch: return "schema:\(e.found)-\(e.expected)"
+    case ArchiveError.unsupportedFormat(let format): return "ArchiveError:format-\(format)"
+    case ArchiveError.layoutMismatch: return "ArchiveError:layoutMismatch"
     default: return String(describing: type(of: error))
     }
 }

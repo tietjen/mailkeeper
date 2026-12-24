@@ -76,7 +76,7 @@ Ein Archiv ist ein Ordner. Darin liegen drei Dinge, und nur die ersten beiden si
 ```mermaid
 flowchart LR
     subgraph Root["&lt;Archiv&gt;/"]
-        B["<b>blobs/</b><br/>aa/bb/&lt;sha256&gt;.eml<br/><i>die Mails, Byte für Byte</i>"]
+        B["<b>blobs/</b><br/>aa/&lt;sha256&gt;.eml<br/><i>die Mails, Byte für Byte</i>"]
         J["<b>journal/</b><br/>&lt;konto&gt;/&lt;jjjj-mm&gt;.jsonl<br/><i>alles, was nicht in den Bytes steht</i>"]
         I["<b>index.sqlite</b><br/><i>Projektion, neu baubar</i>"]
         A["accounts.json · ai.json · queue/"]
@@ -86,7 +86,8 @@ flowchart LR
 ```
 
 **Blobs** sind die Mails so, wie der Server sie geliefert hat — adressiert über ihre SHA-256.
-Dieselben Bytes aus zwei Ordnern liegen einmal da. Keine eigene Verschlüsselung und keine
+Dieselben Bytes aus zwei Ordnern liegen einmal da. Archive bis Version 0.3.2 haben unter `blobs/`
+zwei Ordnerebenen (`aa/bb/`) und behalten sie (ADR-0021). Keine eigene Verschlüsselung und keine
 Kompression: Vertraulichkeit kommt von FileVault, und MailKeeper warnt, wenn das Archiv auf
 einem unverschlüsselten Laufwerk liegt.
 
