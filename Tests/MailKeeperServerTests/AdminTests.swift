@@ -284,7 +284,7 @@ struct AdminTests {
         api.folders = { _, credentials in
             tries.add("try")
             guard try credentials.password(for: try await state.account("parasec", person: "jan")) == "right" else { throw IMAPError.authentication("no") }
-            return [AdminAPI.Folder(name: "INBOX", selected: true)]
+            return [AdminAPI.Folder(name: "INBOX", selected: true, available: true)]
         }
         let folders = accountsPath + "/parasec/folders"
         #expect(await call(api, "POST", folders).status == 422)
@@ -400,6 +400,178 @@ struct AdminTests {
         #expect(r.status == 502 && !r.text.contains("banner") && bench.lines.text.contains("banner"))
         #expect(await call(api, "POST", "/v1/run").status == 202)
         #expect(await call(api, "PUT", "/v1/export", String(repeating: "x", count: AdminAPI.maxBody + 1), revision: "x").status == 413)
+    }
+
+    // MARK: Before saving
+
+    @Test func aDraftIsTestedAndNotSaved() async throws {
+        let bench = try Bench()
+        let state = try bench.state()
+        var api = try bench.api(state)
+        let used = Lines()
+        api.certificate = { _ in "ab12" }
+        api.folders = { account, credentials in
+            used.add("\(account.username)@\(account.host) \(try credentials.password(for: account) ?? "-")")
+            guard try credentials.password(for: account) != "wrong" else { throw IMAPError.authentication("no") }
+            return []
+        }
+        func test(_ id: String, _ settings: String, password: String? = nil, _ call_: String = "folders") async -> (status: Int, text: String) {
+            await call(api, "POST", accountsPath + "/\(id)/\(call_)", #"{"settings": \#(settings)\#(password.map { #", "password": "\#($0)""# } ?? "")}"#)
+        }
+        let new = #"{"id": "new", "kind": "imap", "username": "n@example.org", "host": "n.example"}"#
+        let before = try await snapshot(api)
+        #expect(await test("new", new).text.contains("no_password"))
+        #expect(await test("new", new, password: "wrong").status == 422)
+        #expect(await test("new", new, password: "wrong").status == 429)  // the same one again
+        #expect(await test("new", new, password: "right").status == 200)
+        #expect(used.text == "n@example.org@n.example wrong\nn@example.org@n.example right")
+        #expect(try await snapshot(api) == before)
+        #expect(!FileManager.default.fileExists(atPath: bench.sealed.directory.path) && !bench.lines.text.contains("right"))
+        // checked like a saved one
+        #expect(await test("new", new.replacingOccurrences(of: "n.example\"", with: "127.0.0.1\""), password: "x").status == 422)
+        #expect(await test("other", new, password: "x").status == 422)
+        #expect(await test("new", new.replacingOccurrences(of: "n@example.org", with: "jan@example.org").replacingOccurrences(of: "n.example\"", with: "mail.example.org\""),
+                           password: "x").status == 422)  // parasec's mailbox
+        let bridge = #"{"id": "proton", "kind": "protonBridge", "username": "jan@example.com"}"#
+        #expect(await test("proton", bridge, password: "x").text.contains("certificate_unconfirmed"))
+        #expect(await test("proton", bridge, "certificate").text.contains("ab12"))
+    }
+
+    @Test func aStoredPasswordIsNotSentToADraftsOtherServer() async throws {
+        let bench = try Bench()
+        var api = try bench.api(bench.state())
+        let used = Lines()
+        api.folders = { account, _ in used.add("\(account.host) \(account.security)"); return [] }
+        func test(_ change: String) async -> (status: Int, text: String) {
+            await call(api, "POST", accountsPath + "/parasec/folders",
+                       #"{"settings": {"id": "parasec", "kind": "imap", "username": "jan@example.org", \#(change)}}"#)
+        }
+        #expect(await test(#""host": "mail.example.org", "exclude": ["Old"]"#).status == 200)
+        for other in [#""host": "evil.example""#, #""host": "mail.example.org", "port": 994"#, #""host": "mail.example.org", "security": "startTLS""#] {
+            #expect(await test(other).text.contains("no_password"), "\(other)")
+        }
+        #expect(used.text == "mail.example.org tls")
+    }
+
+    @Test func aStoredPasswordIsNotSentToABridgeWithAnotherCertificate() async throws {
+        let bench = try Bench()
+        let state = try bench.state()
+        var api = try bench.api(state)
+        api.folders = { _, _ in [] }
+        let a = String(repeating: "a", count: 64), b = String(repeating: "b", count: 64)
+        let bridge = { ServerConfig.AccountSpec(id: "p", kind: .protonBridge, username: "k@example.com", fingerprint: $0) }
+        _ = try await state.putAccount(bridge(a), person: "katja", revision: await state.revision)
+        try await state.setPassword("pw", account: "p", person: "katja", revision: await state.revision)
+        for (pin, status) in [(a, 200), (b, 409)] {
+            let body = String(decoding: try JSONEncoder().encode(DraftBody(settings: bridge(pin), password: nil)), as: UTF8.self)
+            #expect(await call(api, "POST", "/v1/people/katja/accounts/p/folders", body).status == status)
+        }
+    }
+
+    @Test func thePreviewCountsWhatOtherRulesWouldChange() async throws {
+        let (layout, ledger) = try await PaperlessDryRunTests.archive()
+        let bench = try Bench()
+        let text = bench.json().replacingOccurrences(of: "\(bench.root.path)/jan\"", with: "\(layout.root.path)\"")
+            .replacingOccurrences(of: "\(bench.root.path)/export", with: ledger.path)
+            .replacingOccurrences(of: #""rule": "-is:junk""#, with: #""rule": "-is:list""#)
+        let state = try bench.state(bench.config(text)), api = try bench.api(state)
+        func preview(_ rules: String) async throws -> ExportPreview {
+            let r = await call(api, "POST", "/v1/export/preview", rules)
+            #expect(r.status == 200, "\(r.text)")
+            return try JSONDecoder().decode(ExportPreview.self, from: Data(r.text.utf8))
+        }
+        let before = try await snapshot(api)
+        // now: the invoice (twice the same bytes) and the old PDF
+        let same = try await preview(#"{"rule": "-is:list", "extensions": ["pdf"], "minBytes": 1024}"#)
+        #expect(same.complete && same.people == [ExportPreview.Person(id: "jan")])
+        let wider = try await preview(#"{"extensions": ["pdf", "docx"], "minBytes": 1024}"#)
+        #expect(wider.people[0].added == 2 && wider.people[0].dropped == 0)  // the newsletter's PDF and the contract
+        let narrower = try await preview(#"{"rule": "-is:list", "extensions": ["pdf"], "minBytes": 15000}"#)
+        #expect(narrower.people[0].added == 0 && narrower.people[0].dropped == 1)
+        // what Paperless was given before does not count as more
+        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: true)
+        try UploadStore(url: UploadStore.url(directory: ledger.path, person: "jan"))
+            .append(UploadRecord(sha256: sha256Hex(typed("pdf", 25_000, seed: 7)), identity: "x", filename: "x.pdf", at: Date(), state: .created))
+        #expect(try await preview(#"{"extensions": ["pdf"], "minBytes": 1024}"#).people[0].added == 0)
+        #expect(await call(api, "POST", "/v1/export/preview", #"{"extensions": ["exe"], "minBytes": 1}"#).status == 422)
+        #expect(try await snapshot(api) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: ledger.path) == ["jan-uploads.jsonl"])  // no ledger from looking
+        let config = try await state.effective()
+        #expect(!ExportPreview(now: config, then: config, budget: .zero).complete)
+        // a message whose copy is damaged is said, not left out in silence
+        let blob = try #require(try ArchiveReader(layout: layout, readOnly: true).attachmentMessages(rule: nil, since: nil).first).primaryBlob
+        let file = layout.blobs.url(for: blob)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try Data("x".utf8).write(to: file)
+        #expect(try await preview(#"{"extensions": ["pdf"], "minBytes": 1024}"#).people[0].unread == 1)
+        // one person's unreadable archive does not end the call
+        try Data("x".utf8).write(to: layout.root.appending(path: "archive.json"))
+        #expect(try await preview(#"{"extensions": ["pdf"], "minBytes": 1024}"#).people == [ExportPreview.Person(id: "jan", failed: true)])
+    }
+
+    // MARK: The client
+
+    @Test func theClientSpeaksTheAPI() async throws {
+        let bench = try Bench()
+        let state = try bench.state()
+        var served = try bench.api(state)
+        served.folders = { account, credentials in
+            [AdminAPI.Folder(name: try credentials.password(for: account) ?? "-", selected: true, available: true)]
+        }
+        served.certificate = { _ in "ab12" }
+        let api = served
+        let (ports, bound) = AsyncStream.makeStream(of: Int.self)
+        let task = Task {
+            try await HTTPServer.run(host: "127.0.0.1", port: 0, maxBody: AdminAPI.maxBody, bound: { bound.yield($0) }) { request in
+                var r = request
+                r.headers["host"] = "admin.example.ziti:8728"
+                return await api.handle(r)
+            }
+        }
+        defer { task.cancel() }
+        var waiting = ports.makeAsyncIterator()
+        let address = URL(string: "http://127.0.0.1:\(try #require(await waiting.next()))/")!
+        let stranger = try #require(AdminClient(address: address, token: String(repeating: "x", count: 40)))
+        await #expect(throws: AdminClient.Failure.refused(status: 401, code: "unauthorized", message: "bearer token not accepted")) { try await stranger.state() }
+        let client = try #require(AdminClient(address: address, token: token))
+        defer { stranger.close(); client.close() }
+        var now = try await client.state()
+        #expect(now.people.map(\.id) == ["jan", "katja"] && now.export?.rules.extensions == ["pdf"])
+        let spec = ServerConfig.AccountSpec(id: "new", kind: .imap, username: "k@example.org", host: "k.example", exclude: ["Old/Ünïcode"])
+        #expect(try await client.folders(for: spec, password: "typed", person: "katja").map(\.name) == ["typed"])
+        #expect(try await client.certificate(for: .init(id: "p", kind: .protonBridge, username: "k@example.com"), person: "katja") == "ab12")
+        let first = now.revision
+        now = try await client.put(spec, person: "katja", revision: first)
+        #expect(now.people[1].accounts.map(\.settings) == [spec] && now.people[1].accounts[0].password == .none)
+        await #expect(throws: AdminClient.Failure.refused(status: 409, code: "stale", message: "the settings changed in the meantime — load them again")) {
+            try await client.remove("new", person: "katja", revision: first)
+        }
+        now = try await client.setPassword("pw", account: "new", person: "katja", revision: now.revision)
+        #expect(now.people[1].accounts[0].password == .stored)
+        now = try await client.put(ExportRules(extensions: ["pdf", "docx"], minBytes: 5), revision: now.revision)
+        #expect(now.export?.rules == ExportRules(extensions: ["pdf", "docx"], minBytes: 5))
+        #expect(try await client.preview(ExportRules(extensions: ["pdf"], minBytes: 5)).people.map(\.id) == ["jan"])
+        #expect(try await client.remove("new", person: "katja", revision: now.revision).people[1].accounts.isEmpty)
+        try await client.fetchNow()
+        await #expect(throws: AccountError.self) { try await client.remove("../x", person: "katja", revision: now.revision) }
+    }
+
+    @Test func theClientKeepsItsTokenToItself() async throws {
+        let elsewhere = try LoopbackHTTPServer { _, send in _ = send(Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".utf8)) }
+        defer { elsewhere.stop() }
+        let port = elsewhere.port
+        let server = try LoopbackHTTPServer { _, send in
+            _ = send(Data("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:\(port)/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+        }
+        defer { server.stop() }
+        let client = try #require(AdminClient(address: URL(string: "http://127.0.0.1:\(server.port)")!, token: token))
+        defer { client.close() }
+        await #expect(throws: AdminClient.Failure.notTheAPI) { try await client.state() }
+        #expect(elsewhere.requests.isEmpty)
+        for bad in ["ftp://h:1", "http://u:p@h:1", "http://h:1/path", "http://h:1/?q=1", "mailto:x"] {
+            #expect(AdminClient(address: URL(string: bad)!, token: token) == nil, "\(bad)")
+        }
+        #expect(AdminClient(address: URL(string: "http://h:1")!, token: "a\r\nb") == nil)
     }
 
     // MARK: The pause

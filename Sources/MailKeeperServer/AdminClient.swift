@@ -1,0 +1,131 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import MailKeeperKit
+
+/// The other end of `AdminAPI`: how MailKeeper.app talks to a server. The token goes to the
+/// address the user typed and nowhere else — redirects are not followed, nothing is cached.
+public struct AdminClient: Sendable {
+    public enum Failure: Error, Equatable {
+        /// No answer: wrong address, server or tunnel down.
+        case unreachable(String)
+        /// Something answered, but not this API — or one of another version.
+        case notTheAPI
+        /// The API said no: its code (`AdminError`) and sentence.
+        case refused(status: Int, code: String, message: String)
+    }
+
+    /// `http://host:port`, nothing behind it.
+    public let base: URL
+    private let token: String
+    private let session: URLSession
+
+    public init?(address: URL, token: String) {
+        guard let base = Self.base(address), !token.isEmpty, token.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
+        self.base = base
+        self.token = token
+        let settings = URLSessionConfiguration.ephemeral
+        settings.urlCache = nil
+        settings.httpCookieStorage = nil
+        settings.httpShouldSetCookies = false
+        settings.timeoutIntervalForRequest = 60  // a folder list or a preview takes a while
+        session = URLSession(configuration: settings, delegate: PaperlessClient.NoRedirects(), delegateQueue: nil)
+    }
+
+    /// The address without anything that is not host and port; nil if there is something else in it.
+    public static func base(_ address: URL) -> URL? {
+        guard let c = URLComponents(url: address, resolvingAgainstBaseURL: true), let scheme = c.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = c.host, !host.isEmpty, c.user == nil, c.password == nil,
+              c.query == nil, c.fragment == nil, c.path.isEmpty || c.path == "/" else { return nil }
+        var clean = c
+        clean.scheme = scheme
+        clean.path = ""
+        return clean.url
+    }
+
+    /// A session keeps its delegate until it is told to stop.
+    public func close() { session.finishTasksAndInvalidate() }
+
+    // MARK: Calls
+
+    public func state() async throws -> AdminSnapshot { try await call("GET", "/v1/state") }
+
+    public func put(_ account: ServerConfig.AccountSpec, person: String, revision: String) async throws -> AdminSnapshot {
+        try await call("PUT", Self.path(person, account.id), body: account, revision: revision)
+    }
+
+    public func remove(_ id: String, person: String, revision: String) async throws -> AdminSnapshot {
+        try await call("DELETE", Self.path(person, id), revision: revision)
+    }
+
+    public func setPassword(_ password: String, account id: String, person: String, revision: String) async throws -> AdminSnapshot {
+        try await call("PUT", Self.path(person, id, "password"), body: ["password": password], revision: revision)
+    }
+
+    /// The fingerprint of the server's certificate, for an account not saved yet.
+    public func certificate(for draft: ServerConfig.AccountSpec, person: String) async throws -> String {
+        struct Answer: Decodable { var fingerprint: String }
+        let answer: Answer = try await call("POST", Self.path(person, draft.id, "certificate"), body: DraftBody(settings: draft, password: nil))
+        return answer.fingerprint
+    }
+
+    /// Signs in with these settings and lists the folders. `password` nil: the one the server has.
+    public func folders(for draft: ServerConfig.AccountSpec, password: String?, person: String) async throws -> [AdminAPI.Folder] {
+        struct Answer: Decodable { var folders: [AdminAPI.Folder] }
+        let answer: Answer = try await call("POST", Self.path(person, draft.id, "folders"), body: DraftBody(settings: draft, password: password))
+        return answer.folders
+    }
+
+    public func put(_ rules: ExportRules, revision: String) async throws -> AdminSnapshot {
+        try await call("PUT", "/v1/export", body: rules, revision: revision)
+    }
+
+    public func preview(_ rules: ExportRules) async throws -> ExportPreview { try await call("POST", "/v1/export/preview", body: rules) }
+
+    public func fetchNow() async throws {
+        struct Answer: Decodable { var requested: Bool }
+        let _: Answer = try await call("POST", "/v1/run")
+    }
+
+    // MARK: Transport
+
+    /// Person and account ids are `a–z 0–9 - _`; anything else must not become part of a path.
+    private static func path(_ person: String, _ id: String, _ action: String? = nil) throws -> String {
+        guard AccountConfig.isValidID(person), AccountConfig.isValidID(id) else { throw AccountError.invalidID(id) }
+        return "/v1/people/\(person)/accounts/\(id)" + (action.map { "/" + $0 } ?? "")
+    }
+
+    private func call<Answer: Decodable>(_ method: String, _ path: String, revision: String? = nil) async throws -> Answer {
+        try await send(method, path, data: nil, revision: revision)
+    }
+
+    private func call<Answer: Decodable>(_ method: String, _ path: String, body: some Encodable, revision: String? = nil) async throws -> Answer {
+        try await send(method, path, data: try JSONEncoder().encode(body), revision: revision)
+    }
+
+    private func send<Answer: Decodable>(_ method: String, _ path: String, data: Data?, revision: String?) async throws -> Answer {
+        var request = URLRequest(url: URL(string: base.absoluteString + path)!)
+        request.httpMethod = method
+        request.httpBody = data
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if data != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let revision { request.setValue(revision, forHTTPHeaderField: "If-Match") }
+        let answer: Data, response: URLResponse
+        do { (answer, response) = try await session.data(for: request) } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw Failure.unreachable(error.localizedDescription)
+        }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw Failure.notTheAPI }
+        guard (200..<300).contains(status) else {
+            guard let refusal = try? JSONDecoder().decode(Refusal.self, from: answer) else { throw Failure.notTheAPI }
+            throw Failure.refused(status: status, code: refusal.error.code, message: refusal.error.message)
+        }
+        do { return try ServerStatus.decoder.decode(Answer.self, from: answer) } catch { throw Failure.notTheAPI }
+    }
+}
+
+private struct Refusal: Decodable {
+    struct Body: Decodable { var code: String, message: String }
+    var error: Body
+}

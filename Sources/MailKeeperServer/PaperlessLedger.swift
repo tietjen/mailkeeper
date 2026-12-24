@@ -237,25 +237,39 @@ struct AttachmentDecider {
     /// `raw`: the stored message, or nil if the archive has no copy. `uploaded`: bytes handed
     /// over before (this run included); updated with what goes now.
     func decide(_ message: AttachmentMessage, raw: Data?, uploaded: inout Set<String>, now: Date) -> LedgerRecord {
+        guard let raw, let opened = Opened(raw, blob: message.primaryBlob) else {
+            var record = record(message, now: now)
+            record.problem = raw == nil ? .missing : .damaged
+            return record
+        }
+        return decide(message, opened: opened, uploaded: &uploaded, now: now)
+    }
+
+    /// A stored message taken apart once, however many rules decide about it (`ExportPreview`).
+    struct Opened {
+        let truncated: Bool
+        let parts: [(info: AttachmentInfo, data: Data?, sha: String, disposition: String?)]
+
+        /// Nil if the bytes are not the ones the archive stored.
+        init?(_ raw: Data, blob: String) {
+            guard sha256Hex(raw) == blob else { return nil }
+            let parsed = MIMEParser.parse(raw)
+            truncated = parsed.truncated
+            parts = parsed.attachments.map { info in
+                let data = parsed.data(of: info)
+                return (info, data, sha256Hex(data ?? Data()), parsed.root.part(at: info.partPath)?.disposition)
+            }
+        }
+    }
+
+    func decide(_ message: AttachmentMessage, opened: Opened, uploaded: inout Set<String>, now: Date) -> LedgerRecord {
         var record = record(message, now: now)
-        guard let raw else {
-            record.problem = .missing
-            return record
-        }
-        guard sha256Hex(raw) == message.primaryBlob else {
-            record.problem = .damaged
-            return record
-        }
-        let parsed = MIMEParser.parse(raw)
-        if parsed.truncated { record.problem = .truncated }
-        for info in parsed.attachments {
-            let data = parsed.data(of: info)
+        if opened.truncated { record.problem = .truncated }
+        for (info, data, sha, disposition) in opened.parts {
             let bytes = data ?? Data()
             let filename = AttachmentSafety.sanitizedFilename(info.filename, mimeType: info.mimeType)
-            let sha = sha256Hex(bytes)
             var attachment = LedgerAttachment(filename: filename, mime: info.mimeType, size: bytes.count, sha256: sha,
-                                              disposition: parsed.root.part(at: info.partPath)?.disposition,
-                                              decision: .skip, reason: nil, paperless: nil)
+                                              disposition: disposition, decision: .skip, reason: nil, paperless: nil)
             let ext = (filename as NSString).pathExtension.lowercased()
             if data == nil { attachment.reason = .unreadable }
             else if bytes.isEmpty { attachment.reason = .empty }
