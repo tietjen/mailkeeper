@@ -327,6 +327,51 @@ struct AccessTests {
         }
     }
 
+    /// A mail's Message-ID may be long, and JSON makes six bytes of a control character. The journal
+    /// only grows: a line that is never handed out would stop every copy for good.
+    @Test func aLongLineComesAlone() async throws {
+        let bench = try await Bench()
+        try await bench.pair()
+        func line(_ count: Int) -> Data { Data(repeating: 0x78, count: count - 1) + Data([0x0A]) }
+        let limit = 8 << 20
+        let lines = [line(10), line(5 << 20), line(20), line(30), line(limit), line(40)]
+        let whole = lines.reduce(Data(), +), name = "alt/2025-01.jsonl"
+        _ = try bench.journal(name, whole)
+        var pieces: [Data] = [], got = Data()
+        while got.count < whole.count {
+            let r = await bench.piece(name, from: got.count, sha: sha256Hex(got))
+            try #require(r.status == 200 && !r.body.isEmpty)
+            pieces.append(r.body)
+            got.append(r.body)
+        }
+        #expect(got == whole)
+        #expect(pieces.map(\.count) == [10, 5 << 20, 50, limit, 40])
+
+        // longer than any answer may be: an error that says so, and no part of the line
+        _ = try bench.journal(name, line(10) + line(limit + 1) + line(20))
+        #expect(await bench.piece(name, from: 0, sha: nothing).body.count == 10)
+        let before = bench.lines.all.count
+        let r = await bench.piece(name, from: 10, sha: sha256Hex(line(10)))
+        #expect(r.status == 503 && r.body.count < 1_000)
+        let logged = bench.lines.all.dropFirst(before)
+        #expect(logged.count == 1 && logged.first?.hasSuffix("→ 503 a journal line is longer than 8 MiB") == true)
+        #expect(logged.first?.contains("alt") == false && logged.first?.contains("xxx") == false)
+    }
+
+    /// The whole way: such a mail, put into the trash.
+    @Test func aMailWithAHugeMessageIDDoesNotStopACopy() async throws {
+        let bench = try await Bench()
+        try await bench.pair()
+        let id = String(repeating: "\u{1}", count: 720_000) + "@example.org"
+        let writer = try ArchiveWriter(layout: bench.layout("jan"))
+        _ = try await writer.ingest(mail(id, subject: "x"), at: LocationInfo(account: "parasec", mailbox: "INBOX"))
+        #expect(try await writer.trash(["mid:<\(id)>"]) == 1)
+        let file = try #require(try await bench.manifest().files.first { $0.name.hasPrefix("_archive/") })
+        #expect(file.size > 4 << 20)
+        let r = await bench.piece(file.name, from: 0, sha: nothing)
+        #expect(r.status == 200 && sha256Hex(r.body) == file.sha256)
+    }
+
     @Test func aTornLastLineIsHeldBack() async throws {
         let bench = try await Bench()
         try await bench.pair()

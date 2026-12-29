@@ -111,8 +111,12 @@ default:
         }
     }
     // Like `admin`: a start that fails ends the process.
-    if !once, let settings = config.access, let devices, let mcp = config.mcp, let web = mcp.web,
-       let zone = TimeZone(identifier: mcp.timeZone), let address = MCPSettings.hostPort(settings.listen) {
+    if !once, let settings = config.access {
+        guard let devices, let mcp = config.mcp, let web = mcp.web, let zone = TimeZone(identifier: mcp.timeZone),
+              let address = MCPSettings.hostPort(settings.listen) else {
+            FileHandle.standardError.write(Data("mailkeeperd: access: needs listen, mcp.web and mcp.timeZone\n".utf8))
+            exit(2)
+        }
         do {
             let secret = FileManager.default.contents(atPath: web.proxySecretFile).flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let pages = try DevicePages(store: devices, web: web, users: mcp.users, proxySecret: secret.trimmingCharacters(in: .whitespacesAndNewlines),

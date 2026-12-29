@@ -81,17 +81,24 @@ public struct AccessAPI: Sendable {
         } catch let error as AdminError {
             entry.reason = " " + error.code
             response = AdminAPI.refusal(error)
+        } catch ArchiveFeed.Refusal.lineTooLong {
+            entry.reason = " a journal line is longer than \(ArchiveFeed.maxAnswer >> 20) MiB"
+            response = Self.unavailable
         } catch {
             // The archive or the list of devices, not the caller: 401 would mean "revoked", 404 "deleted".
             let code = (error as? SQLiteError).map { " \($0.code)" } ?? (error as? ArchiveFeed.Refusal).map { " \($0)" } ?? ""
             entry.reason = " \(type(of: error))\(code)"  // no message: it could quote a path
-            response = AdminAPI.refusal(AdminError(503, "unavailable", "the server cannot read this right now — see its log"))
+            response = Self.unavailable
         }
         response.headers.append(("X-Content-Type-Options", "nosniff"))
         if await isWorthALine(entry, request.method, response.status) {
             log("access: \(entry.action)" + (entry.device.map { " device=\($0)" } ?? "") + entry.loaded + " → \(response.status)" + entry.reason)
         }
         return response
+    }
+
+    private static var unavailable: HTTPResponse {
+        AdminAPI.refusal(AdminError(503, "unavailable", "the server cannot read this right now — see its log"))
     }
 
     /// Whoever has no token must not fill the log. That the pool of open requests is full is counted
@@ -112,7 +119,8 @@ public struct AccessAPI: Sendable {
             entry.action = "pair"
             return try await pair(request.body)
         }
-        if path.count > 1, path[0] == "v1", ["me", "archive", "journal", "blobs", "fetch"].contains(path[1]) { entry.action = path[1] }
+        let call = path.count > 1 && path[0] == "v1" ? path[1] : ""
+        if ["me", "archive", "journal", "blobs", "fetch"].contains(call) { entry.action = call }  // nothing else gets into the log
 
         let device: Device
         switch try await devices.standing(token: Self.token(request)) {
@@ -122,7 +130,7 @@ public struct AccessAPI: Sendable {
         }
         entry.device = device.id
 
-        switch (request.method, path.count, entry.action) {
+        switch (request.method, path.count, call) {
         case ("GET", 2, "me"):
             return try AdminAPI.json(200, Me(person: device.person, device: device.id, protocolVersion: ArchiveManifest.currentProtocol))
         case ("DELETE", 2, "me"):

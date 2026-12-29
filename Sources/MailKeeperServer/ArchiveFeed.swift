@@ -48,7 +48,7 @@ actor ArchiveFeed {
         case diverged
         /// An offset no copy would ask for.
         case offset
-        /// A journal line longer than a piece.
+        /// A journal line longer than any answer may be.
         case lineTooLong
         /// A file became shorter while it was read.
         case changed
@@ -62,7 +62,8 @@ actor ArchiveFeed {
     }
 
     static let maxPiece: Int64 = 4 << 20
-    static let maxBlob: Int64 = 8 << 20
+    /// No answer is longer: a piece of a mail, or a journal line that does not fit into `maxPiece`.
+    static let maxAnswer: Int64 = 8 << 20
 
     private let root: URL
     private var reader: ArchiveReader?
@@ -104,8 +105,16 @@ actor ArchiveFeed {
         guard try offset == 0 || open.read(at: offset - 1, count: 1).last == UInt8(ascii: "\n") else { throw Refusal.offset }
         guard offset < end else { return Data() }
         var piece = try open.read(at: offset, count: min(end - offset, Self.maxPiece))
-        guard let last = piece.lastIndex(of: UInt8(ascii: "\n")) else { throw Refusal.lineTooLong }
-        piece.removeSubrange((last + 1)...)
+        if let last = piece.lastIndex(of: UInt8(ascii: "\n")) {
+            piece.removeSubrange((last + 1)...)
+            return piece
+        }
+        // A long line (an identity can have a million characters) comes alone: the journal only
+        // grows, so refused once it would stop every copy for good.
+        let known = Int64(piece.count)
+        let more = try open.read(at: offset + known, count: min(end - offset, Self.maxAnswer) - known)
+        guard let first = more.firstIndex(of: UInt8(ascii: "\n")) else { throw Refusal.lineTooLong }
+        piece.append(more[...first])
         return piece
     }
 
@@ -114,7 +123,7 @@ actor ArchiveFeed {
     nonisolated func blob(_ sha: String, from offset: Int64) async throws -> (data: Data, size: Int64, identity: String) {
         guard let (url, identity) = try await locate(sha), let open = try OpenFile(url) else { throw Refusal.unknown }
         guard offset <= open.stamp.size else { throw Refusal.offset }
-        return (try open.read(at: offset, count: min(open.stamp.size - offset, Self.maxBlob)), open.stamp.size, identity)
+        return (try open.read(at: offset, count: min(open.stamp.size - offset, Self.maxAnswer)), open.stamp.size, identity)
     }
 
     // MARK: Helpers
