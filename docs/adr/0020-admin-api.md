@@ -1,6 +1,6 @@
 # ADR-0020: The admin API — setting the server up from the app
 
-- Status: proposed (Phase 5 of mailkeeper-server, 2026-12-23)
+- Status: accepted (TJ, 2026-12-26: connected from the app to the running server)
 - Deciders: TJ
 
 ## Context
