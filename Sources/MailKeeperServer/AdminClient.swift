@@ -90,6 +90,19 @@ public struct AdminClient: Sendable {
         let _: Answer = try await call("POST", "/v1/run")
     }
 
+    /// The devices that may read an archive. Approving one is not the admin's to do.
+    public func devices() async throws -> [Device.Info] {
+        let answer: DeviceList = try await call("GET", "/v1/devices")
+        return answer.devices
+    }
+
+    @discardableResult
+    public func revokeDevice(_ id: String) async throws -> [Device.Info] {
+        guard AccountConfig.isValidID(id) else { throw AccountError.invalidID(id) }
+        let answer: DeviceList = try await call("DELETE", "/v1/devices/\(id)")
+        return answer.devices
+    }
+
     // MARK: Transport
 
     /// Person and account ids are `a–z 0–9 - _`; anything else must not become part of a path.
@@ -126,6 +139,8 @@ public struct AdminClient: Sendable {
         do { return try ServerStatus.decoder.decode(Answer.self, from: answer) } catch { throw Failure.notTheAPI }
     }
 }
+
+private struct DeviceList: Decodable { var devices: [Device.Info] }
 
 private struct Refusal: Decodable {
     struct Body: Decodable { var code: String, message: String }

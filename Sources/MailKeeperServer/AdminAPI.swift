@@ -20,9 +20,12 @@ import MailKeeperKit
 ///     PUT    /v1/export                                    the export rules
 ///     POST   /v1/export/preview                            what these rules would change, in numbers
 ///     POST   /v1/run                                       fetch now
+///     GET    /v1/devices                                   who may read: approved devices
+///     DELETE /v1/devices/{id}                              revoke one
 ///
-/// PUT and DELETE need `If-Match: <revision>`. Setting up is not reading: there is no call that
-/// returns a mail, a subject or a password — folder names are the most it tells.
+/// PUT and DELETE of settings need `If-Match: <revision>`. Setting up is not reading: there is no
+/// call that returns a mail, a subject or a password — folder names are the most it tells — and
+/// none that approves a device.
 public struct AdminAPI: Sendable {
     public struct Folder: Codable, Sendable, Equatable {
         public var name: String
@@ -41,6 +44,8 @@ public struct AdminAPI: Sendable {
     let allowedHosts: Set<String>
     let tokenDigest: [UInt8]
     let probes: ProbeGate
+    /// Nil without the `access` section.
+    let devices: DeviceStore?
     let log: @Sendable (String) -> Void
     var certificate: @Sendable (AccountConfig) async throws -> String = { try await SyncCoordinator.certificateFingerprint(for: $0) }
     var folders: @Sendable (AccountConfig, CredentialStore) async throws -> [Folder] = { account, credentials in
@@ -53,7 +58,7 @@ public struct AdminAPI: Sendable {
     }
 
     public init(state: AdminState, trigger: RunTrigger, settings: AdminSettings, token: String, statusFile: String,
-                log: @escaping @Sendable (String) -> Void) throws {
+                devices: DeviceStore? = nil, log: @escaping @Sendable (String) -> Void) throws {
         // an empty secret is a master key: compare("", "") is true (klartext lesson)
         guard token.count >= Self.minimumTokenLength, !token.contains(where: \.isWhitespace) else {
             throw ConfigError("admin: the token must have at least \(Self.minimumTokenLength) characters and no whitespace")
@@ -64,6 +69,7 @@ public struct AdminAPI: Sendable {
         allowedHosts = Set(settings.allowedHosts.map { $0.lowercased() })
         tokenDigest = Self.digest(token)
         probes = ProbeGate()
+        self.devices = devices
         self.log = log
     }
 
@@ -116,12 +122,27 @@ public struct AdminAPI: Sendable {
         case ("POST", 2, "v1") where path[1] == "run":
             await trigger.request()
             return try Self.json(202, ["requested": true])
+        case ("GET", 2, "v1") where path[1] == "devices":
+            return try await deviceList(try deviceStore())
+        case ("DELETE", 3, "v1") where path[1] == "devices":
+            let store = try deviceStore()
+            guard try await store.revoke(id: path[2], person: nil) else { throw AdminError(404, "not_found", "no such device") }
+            return try await deviceList(store)
         case (let method, 5...6, "v1") where path[1] == "people" && path[3] == "accounts":
             return try await account(method, person: path[2], id: path[4], action: path.count == 6 ? path[5] : nil,
                                      body: request.body, revision: revision)
         default:
             throw AdminError(404, "not_found", "no such call")
         }
+    }
+
+    private func deviceStore() throws -> DeviceStore {
+        guard let devices else { throw AdminError(404, "not_found", "this server hands no mail to devices (no access section)") }
+        return devices
+    }
+
+    private func deviceList(_ store: DeviceStore) async throws -> HTTPResponse {
+        try Self.json(200, ["devices": await store.devices(person: nil).map(\.info)])
     }
 
     private func account(_ method: String, person: String, id: String, action: String?, body: Data, revision: String?) async throws -> HTTPResponse {

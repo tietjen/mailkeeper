@@ -19,6 +19,8 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
     /// The admin API (ADR-0020). Present: accounts and export rules live in its state directory,
     /// and what this file says about them is only the starting point.
     public var admin: AdminSettings?
+    /// People's devices read their own archive here. Absent: nothing of it is there.
+    public var access: AccessSettings?
 
     public struct Person: Decodable, Sendable, Equatable {
         public var id: String
@@ -89,7 +91,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         }
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case intervalSeconds, secretsDirectory, statusFile, people, paperless, mcp, admin }
+    enum CodingKeys: String, CodingKey, CaseIterable { case intervalSeconds, secretsDirectory, statusFile, people, paperless, mcp, admin, access }
 
     public init(from decoder: Decoder) throws {
         try requireKnownKeys(decoder, CodingKeys.self, in: "configuration")
@@ -101,6 +103,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         paperless = try c.decodeIfPresent(PaperlessExport.self, forKey: .paperless)
         mcp = try c.decodeIfPresent(MCPSettings.self, forKey: .mcp)
         admin = try c.decodeIfPresent(AdminSettings.self, forKey: .admin)
+        access = try c.decodeIfPresent(AccessSettings.self, forKey: .access)
     }
 
     public static func load(from url: URL) throws -> ServerConfig {
@@ -158,6 +161,7 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         }
         try mcp?.validate(people: people.map(\.id))
         try admin?.validate(config: self)
+        try access?.validate(config: self)
         if let link = paperless?.upload?.sourceMailHost, let web = mcp?.web?.host, link != web {
             // two places for one name: a typo would write dead links into every document (review S6)
             throw ConfigError("paperless.upload.sourceMailHost (\(link)) must be mcp.web.host (\(web))")
@@ -168,7 +172,8 @@ public struct ServerConfig: Decodable, Sendable, Equatable {
         // The status file, the secrets, the ledgers and the connector's keys do not belong into anyone's archive.
         for (what, file) in [("statusFile", statusFile), ("secretsDirectory", secretsDirectory)]
             + (paperless.map { [("paperless.ledgerDirectory", $0.ledgerDirectory)] } ?? [])
-            + (paperless?.upload.map { [("paperless.upload.tokenFile", $0.tokenFile)] } ?? []) + (mcp?.files ?? []) + (admin?.files ?? []) {
+            + (paperless?.upload.map { [("paperless.upload.tokenFile", $0.tokenFile)] } ?? []) + (mcp?.files ?? []) + (admin?.files ?? [])
+            + (access?.files ?? []) {
             let path = Self.components(file)
             if let a = archives.first(where: { Self.isInside(path, $0.path) || path == $0.path }) {
                 throw ConfigError("\(what) lies inside the archive of \(a.person)")

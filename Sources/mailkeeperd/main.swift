@@ -68,6 +68,13 @@ default:
           + (once ? ", ein Lauf" : ", alle \(config.intervalSeconds) s"))
     let trigger = RunTrigger()
     var admin: AdminState?
+    var devices: DeviceStore?
+    if let settings = config.access {
+        do { devices = try DeviceStore(file: URL(fileURLWithPath: settings.devicesFile)) } catch {
+            FileHandle.standardError.write(Data("mailkeeperd: access: \(error)\n".utf8))
+            exit(2)
+        }
+    }
     if let settings = config.admin {
         // Anything wrong here ends the process: fetching with half a setup would hide it.
         do {
@@ -79,7 +86,8 @@ default:
             if !once, let address = MCPSettings.hostPort(settings.listen) {
                 let token = FileManager.default.contents(atPath: settings.tokenFile).flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 let api = try AdminAPI(state: state, trigger: trigger, settings: settings,
-                                       token: token.trimmingCharacters(in: .whitespacesAndNewlines), statusFile: config.statusFile) { print($0) }
+                                       token: token.trimmingCharacters(in: .whitespacesAndNewlines), statusFile: config.statusFile,
+                                       devices: devices) { print($0) }
                 let (ready, bound) = AsyncStream.makeStream(of: Void.self)
                 Task {
                     do {
