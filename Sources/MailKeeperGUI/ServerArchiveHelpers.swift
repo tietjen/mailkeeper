@@ -71,17 +71,23 @@ extension ServerArchiveModel {
 
 /// The status line of a copy: never an old state as if it were the current one.
 struct CopyStanding {
-    static func line(accounts: [ArchiveManifest.Account], lastPass: Date?, progress: ArchiveSync.Progress?, unreachable: Bool, now: Date,
-                     calendar: Calendar = .current, locale: Locale = .current) -> String {
+    static func line(accounts: [ArchiveManifest.Account], lastPass: Date?, missing: Int, progress: ArchiveSync.Progress?, unreachable: Bool,
+                     now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
         if let progress {
             let number = IntegerFormatStyle<Int>.number.locale(locale)
             return String(localized: "Lädt \(progress.loaded.formatted(number)) von \(progress.total.formatted(number)) Mails")
         }
         let stand = stand(accounts, lastPass).map { text($0, now: now, calendar: calendar, locale: locale) }
-        if unreachable { return stand.map { String(localized: "Server nicht erreichbar, Stand \($0)") } ?? String(localized: "Server nicht erreichbar") }
+        // Mails the server cannot deliver, however fresh the rest is.
+        let holes = missing > 1 ? [String(localized: "\(missing.formatted(IntegerFormatStyle<Int>.number.locale(locale))) Mails fehlen")]
+            : missing == 1 ? [String(localized: "1 Mail fehlt")] : []
+        if unreachable {
+            let begin = stand.map { String(localized: "Server nicht erreichbar, Stand \($0)") } ?? String(localized: "Server nicht erreichbar")
+            return ([begin] + holes).joined(separator: " · ")
+        }
         guard lastPass != nil else { return String(localized: "Noch kein Abgleich mit dem Server") }
-        guard let stand else { return String(localized: "Noch kein Abruf auf dem Server") }
-        var parts = [String(localized: "Stand \(stand)")]
+        var parts = [stand.map { String(localized: "Stand \($0)") } ?? String(localized: "Noch kein Abruf auf dem Server")] + holes
+        guard stand != nil else { return parts.joined(separator: " · ") }
         let failing = accounts.filter(\.failing).count, never = accounts.filter { !$0.failing && $0.lastSuccess == nil }.count
         if failing == 1 { parts.append(String(localized: "1 Konto wird nicht abgerufen")) }
         if failing > 1 { parts.append(String(localized: "\(failing) Konten werden nicht abgerufen")) }

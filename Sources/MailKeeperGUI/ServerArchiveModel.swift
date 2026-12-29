@@ -17,6 +17,8 @@ final class ServerArchiveModel {
         var lastPass: Date?
         /// Mails wait, or the server could not deliver some.
         var isIncomplete = true
+        /// Mails the server lists and could not deliver. (Optional: an earlier build did not write it.)
+        var missing: Int?
         /// Mails kept from journals that were set aside: the server has none of them. The total as last
         /// counted; nil: never counted.
         var onlyHere: Int?
@@ -133,7 +135,16 @@ final class ServerArchiveModel {
 
     var line: String {
         if isRevoked { return String(localized: "Dieses Gerät ist auf dem Server nicht freigegeben") }
-        return CopyStanding.line(accounts: state.accounts, lastPass: state.lastPass, progress: progress, unreachable: isUnreachable, now: Date())
+        return CopyStanding.line(accounts: state.accounts, lastPass: state.lastPass, missing: state.missing ?? 0, progress: progress,
+                                 unreachable: isUnreachable, now: Date())
+    }
+
+    /// What there is to know about `line`.
+    var lineHelp: String {
+        if isRevoked { return String(localized: "Die Kopie bleibt lesbar. Neu verbinden: Einstellungen › Server") }
+        let help = String(localized: "Was der Server zuletzt abgerufen hat und hier angekommen ist")
+        guard progress == nil, (state.missing ?? 0) > 0 else { return help }
+        return help + ". " + String(localized: "Fehlende Mails kann der Server gerade nicht liefern. MailKeeper fragt immer wieder nach.")
     }
 
     nonisolated static func noticeText(onlyHere: Int) -> String {
@@ -433,6 +444,7 @@ final class ServerArchiveModel {
             $0.accounts = outcome.manifest.accounts
             $0.lastPass = Date()
             $0.isIncomplete = outcome.missing > 0
+            $0.missing = outcome.missingMails
             $0.mayHoldMore = outcome.onlyHere == nil ? true : nil
             guard let onlyHere = outcome.onlyHere else { return }
             $0.onlyHere = onlyHere

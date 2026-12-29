@@ -87,7 +87,7 @@ struct ServerArchiveSection: View {
     private var connected: some View {
         LabeledContent("Adresse") { Text(DisplayText.safe(archive.marker?.server ?? "")).textSelection(.enabled) }
         LabeledContent("Person") { Text(DisplayText.safe(archive.marker?.person ?? "")) }
-        LabeledContent("Kopie") { Text(archive.line).foregroundStyle(archive.isRevoked ? .orange : .secondary) }
+        LabeledContent("Kopie") { Text(archive.line).foregroundStyle(archive.isRevoked ? .orange : .secondary).help(archive.lineHelp) }
         if let trouble = archive.trouble {
             Label(DisplayText.safe(trouble), systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).textSelection(.enabled)
         }
@@ -213,7 +213,7 @@ struct ServerArchiveStatus: View {
             // Orange only for what does not pass by itself.
             Label(archive.line, systemImage: archive.isRevoked ? "lock.slash" : archive.isUnreachable ? "wifi.slash" : "server.rack")
                 .foregroundStyle(archive.isRevoked ? .orange : .primary)
-                .help(archive.isRevoked ? "Die Kopie bleibt lesbar. Neu verbinden: Einstellungen › Server" : "Was der Server zuletzt abgerufen hat und hier angekommen ist")
+                .help(archive.lineHelp)
             if let trouble = archive.trouble {
                 Label(DisplayText.safe(trouble), systemImage: "exclamationmark.triangle").foregroundStyle(.orange).lineLimit(1).help(DisplayText.safe(trouble))
             }

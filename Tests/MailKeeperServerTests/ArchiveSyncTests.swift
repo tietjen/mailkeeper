@@ -590,7 +590,7 @@ struct ArchiveSyncTests {
             if FileManager.default.fileExists(atPath: hit.path) { try? Data("kaputt".utf8).write(to: hit) }
         }
         #expect(server.askedMails.filter { $0.contains(hit.deletingPathExtension().lastPathComponent) }.count == 2)
-        #expect(outcome.missing == 4)  // places: one of the others is in two folders
+        #expect(outcome.missing == 4 && outcome.missingMails == 3)  // places and mails: one of the others is in two folders
         server.quiet()
         #expect(try await copy.run().missing == 0)
         try copy.isLike(server)

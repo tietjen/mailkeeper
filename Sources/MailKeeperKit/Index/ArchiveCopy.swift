@@ -316,6 +316,16 @@ extension ArchiveWriter {
         return (try count(false), try count(true))
     }
 
+    /// Mails the server could not deliver: each once, however many places wait for it, and without those
+    /// that are here and only share an item with one.
+    public func missingMails() throws -> Int {
+        try requireCopy()
+        return try db.query("""
+            SELECT DISTINCT q.sha256, EXISTS (SELECT 1 FROM message_blobs b WHERE b.sha256 = q.sha256) FROM copy_queue q
+            WHERE q.missing = 1 AND q.sha256 IS NOT NULL
+            """) { (sha: $0.text(0) ?? "", isIndexed: $0.bool(1)) }.filter { !$0.isIndexed || !blobs.contains($0.sha) }.count
+    }
+
     /// Mail files in the index, and those that wait to get there: one mail can wait at several places,
     /// and news about a mail that is here (a flag) wait for none.
     public func copyFileCounts() throws -> (here: Int, waiting: Int) {

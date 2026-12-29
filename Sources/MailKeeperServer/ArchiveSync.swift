@@ -24,6 +24,8 @@ public struct ArchiveSync: Sendable {
         /// Places whose mail the server could not deliver, or only damaged. The next run asks again.
         /// 0: the copy has everything.
         public var missing: Int
+        /// The same in mails.
+        public var missingMails: Int
         /// The folder with this copy's old journal, if the server's was another one (a server from a
         /// backup). Also when an earlier run set it aside, but did not get through; the latest of several.
         /// Every run says so again until the caller has noted it and called `ArchiveWriter.forgetSetAside`:
@@ -154,11 +156,11 @@ public struct ArchiveSync: Sendable {
             manifest = try await look()
         }
 
-        let missing = try await writer.copyCounts().missing
+        let missing = try await writer.copyCounts().missing, missingMails = try await writer.missingMails()
         let asides = try await writer.journalsSetAside()
         // Counted anew each time: what comes back to the server no longer counts.
         let onlyHere = try? await writer.mailsOnly(in: writer.layout.keptJournals())
-        return Outcome(manifest: manifest, loaded: pass.loaded, missing: missing, setAside: asides.last, onlyHere: onlyHere)
+        return Outcome(manifest: manifest, loaded: pass.loaded, missing: missing, missingMails: missingMails, setAside: asides.last, onlyHere: onlyHere)
     }
 
     /// Reads the journal that is here anew. The server is not needed for it: the copy shows afterwards

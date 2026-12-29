@@ -35,8 +35,9 @@ struct ServerArchiveTests {
         Account(id: id, running: false, failing: failing, lastSuccess: success)
     }
 
-    private static func line(_ accounts: [Account], lastPass: Date? = at(14, 19), progress: ArchiveSync.Progress? = nil, unreachable: Bool = false) -> String {
-        CopyStanding.line(accounts: accounts, lastPass: lastPass, progress: progress, unreachable: unreachable, now: at(14, 20),
+    private static func line(_ accounts: [Account], lastPass: Date? = at(14, 19), missing: Int = 0, progress: ArchiveSync.Progress? = nil,
+                             unreachable: Bool = false) -> String {
+        CopyStanding.line(accounts: accounts, lastPass: lastPass, missing: missing, progress: progress, unreachable: unreachable, now: at(14, 20),
                           calendar: calendar, locale: Locale(identifier: "de_DE"))
     }
 
@@ -74,6 +75,15 @@ struct ServerArchiveTests {
     @Test func unreachableKeepsTheStand() {
         #expect(Self.line([Self.account("a", Self.at(14, 5))], unreachable: true) == "Server nicht erreichbar, Stand 14:05")
         #expect(Self.line([], lastPass: nil, unreachable: true) == "Server nicht erreichbar")
+    }
+
+    /// A copy with holes must not look like a whole one.
+    @Test func missingMailsAreInTheLine() {
+        let a = Self.account("a", Self.at(14, 5))
+        #expect(Self.line([a], missing: 1) == "Stand 14:05 · 1 Mail fehlt")
+        #expect(Self.line([a, Self.account("b", nil, failing: true)], missing: 3) == "Stand 14:05 · 3 Mails fehlen · 1 Konto wird nicht abgerufen")
+        #expect(Self.line([a], missing: 1, unreachable: true) == "Server nicht erreichbar, Stand 14:05 · 1 Mail fehlt")
+        #expect(Self.line([a], missing: 1, progress: .init(loaded: 1, total: 2)) == "Lädt 1 von 2 Mails")
     }
 
     // MARK: Small things
@@ -347,6 +357,29 @@ struct ServerArchiveTests {
         #expect(text(2, 0) == "2 Mails waren beschädigt und werden neu geladen.")
         #expect(text(0, 2) == "2 Mails ließen sich nicht lesen.")
         #expect(text(1, 1) == "1 Mail war beschädigt und wird neu geladen. 1 Mail ließ sich nicht lesen.")
+    }
+
+    /// The server lists a mail and cannot deliver it: the line says so, also after a restart, until it is here.
+    @Test func aMailTheServerCannotDeliverIsSaid() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        try server.report(lastSuccess: Date())
+        let lost = try #require(server.shas.first), notHere = AdminAPI.refusal(AdminError(404, "not_found", "no"))
+        server.intercept { $0.path.hasPrefix("/v1/blobs/\(lost)") ? notHere : nil }
+        let app = world.app()
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 2 && app.serverArchive.state.lastPass != nil }
+        #expect(app.serverArchive.line.hasSuffix(" · 1 Mail fehlt") && app.serverArchive.lineHelp.contains("fragt"))
+        #expect(app.serverArchive.trouble == nil && !app.serverArchive.isRevoked)
+        await app.serverArchive.stop()
+        let next = world.app()
+        #expect(next.serverArchive.line.hasSuffix(" · 1 Mail fehlt"))
+        server.intercept(nil)
+        try await until("whole") { next.stats?.messages == 3 }
+        #expect(!next.serverArchive.line.contains("fehlt") && !next.serverArchive.lineHelp.contains("fragt"))
+        await next.serverArchive.stop()
     }
 
     // MARK: What must not go wrong
