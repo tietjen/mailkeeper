@@ -322,6 +322,33 @@ struct ServerArchiveTests {
         await app.serverArchive.stop()
     }
 
+    @Test func aMailThatCannotBeReadIsSaidAndStays() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(pace: World.slow), archive = app.serverArchive
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 3 && archive.canKeep }
+        let layout = try ArchiveLayout.openExisting(at: try #require(app.archiveRoot))
+        let sha = try #require(server.shas.first), file = layout.blobs.url(for: sha)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        archive.verify()
+        try await until("checked") { !archive.isWorking }
+        #expect(archive.checked == "1 Mail ließ sich nicht lesen.")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try layout.blobs.verify(sha))
+        await archive.stop()
+    }
+
+    @Test func checkingSaysWhatIsDamagedAndWhatWasNotRead() {
+        func text(_ damaged: Int, _ unreadable: Int) -> String { ServerArchiveModel.checkedText(damaged: damaged, unreadable: unreadable) }
+        #expect(text(0, 0) == "Alle Mails sind in Ordnung.")
+        #expect(text(2, 0) == "2 Mails waren beschädigt und werden neu geladen.")
+        #expect(text(0, 2) == "2 Mails ließen sich nicht lesen.")
+        #expect(text(1, 1) == "1 Mail war beschädigt und wird neu geladen. 1 Mail ließ sich nicht lesen.")
+    }
+
     // MARK: What must not go wrong
 
     /// The server's archive is older, and it fails before its journal is here: the copy is empty, and
@@ -350,8 +377,8 @@ struct ServerArchiveTests {
         #expect(!next.serverArchive.canKeep && next.serverArchive.state.mayHoldMore == true)
         server.intercept(nil)
         // complete again: it can be kept, however long the old journal has been set aside
-        try await until("whole again") { next.serverArchive.state.notice == 1 }
-        #expect(next.serverArchive.canKeep && next.serverArchive.state.mayHoldMore != true && next.stats?.messages == 3)
+        try await until("whole again") { next.serverArchive.state.notice == 1 && next.stats?.messages == 3 }
+        #expect(next.serverArchive.canKeep && next.serverArchive.state.mayHoldMore != true)
         #expect(try await next.serverArchive.disconnect(.keep) == .done)
         #expect(!next.isServerCopy)
     }

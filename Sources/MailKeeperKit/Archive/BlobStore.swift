@@ -135,6 +135,27 @@ public struct BlobStore: Sendable {
         FileManager.default.fileExists(atPath: url(for: sha).path)
     }
 
+    /// Where a copy keeps a damaged mail until a good one is here (`setDamagedAside`).
+    func damagedURL(for sha: String) -> URL { url(for: sha).appendingPathExtension("damaged") }
+
+    /// Whether anything of this mail is here, even damaged.
+    func hasAnything(of sha: String) -> Bool { contains(sha) || FileManager.default.fileExists(atPath: damagedURL(for: sha).path) }
+
+    /// Out of the way, or its presence would keep the mail from being loaded again. Not deleted: if the
+    /// server cannot deliver the mail, this is all there is of it.
+    func setDamagedAside(_ sha: String) { rename(url(for: sha).path, damagedURL(for: sha).path) }
+
+    enum Condition { case whole, damaged, gone, unreadable }
+
+    /// Damaged is only what was read to its end and is something else. A disk that does not answer, too
+    /// many open files or a missing permission say nothing about the mail.
+    func condition(of sha: String) -> Condition {
+        do { return try verify(sha) ? .whole : .damaged } catch {
+            var st = stat()
+            return lstat(url(for: sha).path, &st) != 0 && errno == ENOENT ? .gone : .unreadable
+        }
+    }
+
     /// Stores `data` unless an identical blob exists. The blob is visible under its final name
     /// only after it was fsync'ed and re-read with a matching hash.
     @discardableResult

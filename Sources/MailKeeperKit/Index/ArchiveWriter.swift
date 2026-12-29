@@ -593,6 +593,7 @@ public actor ArchiveWriter {
             guard !used else { continue }
             let size = try db.queryOne("SELECT size FROM blobs WHERE sha256 = ?", [.text(sha)]) { $0.int(0) } ?? 0
             try db.run("DELETE FROM blobs WHERE sha256 = ?", [.text(sha)])
+            unlink(blobs.damagedURL(for: sha).path)
             if unlink(blobs.url(for: sha).path) == 0 {
                 removed += 1
                 bytes += size
@@ -901,23 +902,34 @@ public actor ArchiveWriter {
         for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: path + suffix) }
     }
 
-    /// Re-hashes every blob; returns the shas that do not match their content and marks them
-    /// unverified in the index.
+    /// Re-hashes every blob; returns the shas that do not match their content, are gone or cannot be
+    /// read, and marks them unverified in the index.
     public func verifyBlobs(progress: (@Sendable (Int) -> Void)? = nil) throws -> [String] {
+        let bad = try checkBlobs(progress: progress)
+        return (bad.damaged + bad.unreadable).sorted()
+    }
+
+    /// The same, told apart. `damaged`: the content is another, or the file is gone. `unreadable`: nobody
+    /// knows, and the mail may be in order.
+    public func checkBlobs(progress: (@Sendable (Int) -> Void)? = nil) throws -> (damaged: [String], unreadable: [String]) {
         let shas = try db.query("SELECT sha256 FROM blobs") { $0.text(0) ?? "" }
-        var bad = Set<String>()
+        var damaged = Set<String>(), unreadable = Set<String>()
         for (n, sha) in shas.enumerated() {
             try Task.checkCancellation()  // minutes with a large archive, and the app may be about to quit
-            if (try? blobs.verify(sha)) != true { bad.insert(sha) }
+            switch blobs.condition(of: sha) {
+            case .whole: break
+            case .damaged, .gone: damaged.insert(sha)
+            case .unreadable: unreadable.insert(sha)
+            }
             if n % 1000 == 0 { progress?(n) }
         }
         let now = Date().timeIntervalSince1970
         try db.transaction {
             for sha in shas {
-                try db.run("UPDATE blobs SET verified = ? WHERE sha256 = ?", [bad.contains(sha) ? .null : .double(now), .text(sha)])
+                try db.run("UPDATE blobs SET verified = ? WHERE sha256 = ?", [damaged.contains(sha) || unreadable.contains(sha) ? .null : .double(now), .text(sha)])
             }
         }
-        return bad.sorted()
+        return (damaged.sorted(), unreadable.sorted())
     }
 }
 

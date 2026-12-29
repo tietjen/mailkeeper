@@ -442,6 +442,45 @@ struct ArchiveCopyApplyTests {
         #expect(try await copy.verifyBlobs().isEmpty)
     }
 
+    /// A disk that does not answer, or a file nobody may read, says nothing about the mail: only one that
+    /// was read to its end, and is another, is damaged.
+    @Test func aMailThatCannotBeReadIsLeftAlone() async throws {
+        let origin = try await origin(), copy = try await emptyCopy(), fm = FileManager.default
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let unread = try sha("In beiden Konten", in: origin), gone = try sha("Abgelegt", in: origin)
+        let file = copy.layout.blobs.url(for: unread)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        try fm.removeItem(at: copy.layout.blobs.url(for: gone))
+        let check = try await copy.checkBlobs()
+        #expect(check.damaged == [gone] && check.unreadable == [unread])
+        #expect(try await copy.verifyBlobs() == [gone, unread].sorted())  // `mkctl verify` names both
+        try await copy.reloadCopied([gone, unread])
+        #expect(try await copy.nextCopyItems(limit: 10).map(\.shas) == [[gone]])
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try copy.layout.blobs.verify(unread))
+    }
+
+    /// Damaged is better than nothing: it goes when the server has sent the mail, or it was purged.
+    @Test func aDamagedMailIsKeptUntilAGoodOneIsHere() async throws {
+        let origin = try await origin(), copy = try await emptyCopy(), blobs = copy.layout.blobs
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let one = try sha("In beiden Konten", in: origin), other = try sha("Im Papierkorb", in: origin)
+        for sha in [one, other] { try Data("fast \(sha)".utf8).write(to: blobs.url(for: sha)) }
+        try await copy.reloadCopied([one, other])
+        #expect(!blobs.contains(one) && !blobs.contains(other))
+        // the server cannot deliver either of them
+        while try await load(from: origin, to: copy, limit: 5, undelivered: [one, other]) > 0 {}
+        for sha in [one, other] { #expect(try Data(contentsOf: blobs.damagedURL(for: sha)) == Data("fast \(sha)".utf8)) }
+        // now it can deliver one, and the other was deleted for good
+        _ = try await origin.purge([identity("Im Papierkorb", in: origin)])
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        try await copy.retryMissing()
+        while try await load(from: origin, to: copy, limit: 5) > 0 {}
+        #expect(try blobs.verify(one) && !blobs.contains(other))
+        for sha in [one, other] { #expect(!FileManager.default.fileExists(atPath: blobs.damagedURL(for: sha).path)) }
+        #expect(try facts(copy) == facts(origin))
+    }
+
     /// Damaged after it was loaded, before it was applied: its text must not get into the index,
     /// and its presence must not keep it from being loaded again.
     @Test func aMailDamagedWhileItWaitsIsNotApplied() async throws {
@@ -645,7 +684,7 @@ struct ArchiveCopyApplyTests {
                 missing.insert(sha)
                 continue
             }
-            try copy.layout.blobs.put(data)
+            #expect(try copy.storeCopied(data, as: sha))
             identities[sha] = identity
         }
         try await copy.applyCopied(items, identities: identities, missing: missing)

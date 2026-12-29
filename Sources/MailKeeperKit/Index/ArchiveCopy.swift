@@ -75,7 +75,7 @@ extension ArchiveWriter {
         if try cutToKnown() { try requeueJournal() }
         // Deleted for good, but the crash came before the file went.
         let purged = try db.query("SELECT substr(key, 5) FROM tombstones WHERE key LIKE 'sha:%'") { $0.text(0) ?? "" }
-        try removeUnreferencedBlobs(Set(purged.filter { BlobStore.isValidSHA($0) && blobs.contains($0) }))
+        try removeUnreferencedBlobs(Set(purged.filter { BlobStore.isValidSHA($0) && blobs.hasAnything(of: $0) }))
     }
 
     /// By `<account>/<yyyy-mm>.jsonl`.
@@ -226,8 +226,9 @@ extension ArchiveWriter {
         guard isCopy else { throw ArchiveError.invalid(String(localized: "Dieses Archiv ist keine Kopie eines Server-Archivs.")) }
         guard sha256Hex(data) == sha else { return false }
         // `put` keeps what is there, and that may be the damaged file this one is to replace.
-        if blobs.contains(sha), (try? blobs.verify(sha)) != true { unlink(blobs.url(for: sha).path) }
+        if blobs.contains(sha), blobs.condition(of: sha) != .whole { blobs.setDamagedAside(sha) }
         try blobs.put(data)
+        unlink(blobs.damagedURL(for: sha).path)
         return true
     }
 
@@ -270,7 +271,7 @@ extension ArchiveWriter {
         }
     }
 
-    /// nil: a file is damaged. It is deleted, or its presence would keep it from being loaded again.
+    /// nil: a file is damaged. It is set aside, to be loaded again.
     private func copiedMails(_ shas: [String], identities: [String: String]) throws -> [String: (data: Data, identity: String)]? {
         var mails: [String: (data: Data, identity: String)] = [:]
         for sha in shas {
@@ -278,7 +279,7 @@ extension ArchiveWriter {
             guard let identity = identities[sha] ?? stored, !identity.isEmpty else { throw Self.mismatch("unknown identity") }
             let data = try blobs.read(sha)
             guard sha256Hex(data) == sha else {
-                unlink(blobs.url(for: sha).path)
+                blobs.setDamagedAside(sha)
                 return nil
             }
             if identity != stored { try db.run("INSERT OR REPLACE INTO copy_identities(sha256, identity) VALUES (?, ?)", [.text(sha), .text(identity)]) }
@@ -410,7 +411,7 @@ extension ArchiveWriter {
         }
         return try old.filter { sha in
             // Never loaded, or deleted for good back then: not here either.
-            guard blobs.contains(sha), try !isTombstoned("sha:" + sha) else { return false }
+            guard blobs.hasAnything(of: sha), try !isTombstoned("sha:" + sha) else { return false }
             return try db.queryOne("SELECT 1 FROM copy_queue WHERE sha256 = ?1 UNION ALL SELECT 1 FROM message_blobs WHERE sha256 = ?1 LIMIT 1",
                                    [.text(sha)]) { _ in true } == nil
         }.count
@@ -422,11 +423,12 @@ extension ArchiveWriter {
         try db.run("DELETE FROM copy_aside")
     }
 
-    /// Mails whose files are damaged or gone (`verifyBlobs`): deletes the files and queues them to
-    /// be loaded again. The index stays as it is, it was made from the undamaged mail.
+    /// Mails whose files are damaged or gone (`checkBlobs`): sets the files aside and queues them to be
+    /// loaded again. One that is in order or cannot be read is left alone. The index stays as it is, it
+    /// was made from the undamaged mail.
     public func reloadCopied(_ shas: [String]) throws {
         try requireCopy()
-        let damaged = Set(shas).filter { BlobStore.isValidSHA($0) && (try? blobs.verify($0)) != true }
+        let damaged = Set(shas).filter { BlobStore.isValidSHA($0) && [.damaged, .gone].contains(blobs.condition(of: $0)) }
         try db.transaction {
             for sha in damaged where try db.queryOne("SELECT 1 FROM blobs WHERE sha256 = ?", [.text(sha)], { _ in true }) != nil {
                 let key = "file\u{1F}" + sha
@@ -437,7 +439,7 @@ extension ArchiveWriter {
                     """, [.text(key), .text(sha), .text(sha)])
             }
         }
-        for sha in damaged { unlink(blobs.url(for: sha).path) }
+        for sha in damaged { blobs.setDamagedAside(sha) }
     }
 
     /// The index anew from the journal files that are here, as far as their lines are whole.

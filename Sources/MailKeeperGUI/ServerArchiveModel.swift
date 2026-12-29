@@ -315,7 +315,8 @@ final class ServerArchiveModel {
 
     private struct Pass: Sendable {
         var result: Result<ArchiveSync.Outcome, any Error>
-        var damaged: Int?
+        /// What „Kopie prüfen“ found.
+        var checked: String?
         var holes: Holes?
     }
 
@@ -376,11 +377,11 @@ final class ServerArchiveModel {
         let done: Pass?
         do {
             done = try await app.withCopyWriter(root) { [weak self, rebuilds] writer in
-                var damaged: Int?
+                var checked: String?
                 if verifies {
-                    let shas = try await writer.verifyBlobs()
-                    try await writer.reloadCopied(shas)
-                    damaged = shas.count
+                    let bad = try await writer.checkBlobs()
+                    try await writer.reloadCopied(bad.damaged)
+                    checked = Self.checkedText(damaged: bad.damaged.count, unreadable: bad.unreadable.count)
                 }
                 var sync = ArchiveSync(client: client, writer: writer, marker: marker) { Self.freeSpace(root) }
                 sync.startsOver = startsOver
@@ -389,8 +390,8 @@ final class ServerArchiveModel {
                     let outcome = try await sync.run(progress: show)
                     // Noted first: only then may the copy forget that there is something to tell.
                     if await self?.take(outcome, for: root) == true, outcome.setAside != nil { try await writer.forgetSetAside() }
-                    return Pass(result: .success(outcome), damaged: damaged)
-                } catch { return Pass(result: .failure(error), damaged: damaged, holes: try? await Holes(of: writer)) }
+                    return Pass(result: .success(outcome), checked: checked)
+                } catch { return Pass(result: .failure(error), checked: checked, holes: try? await Holes(of: writer)) }
             }
         } catch { done = Pass(result: .failure(error)) }
         guard let done else { return false }  // the wishes stay
@@ -401,7 +402,7 @@ final class ServerArchiveModel {
         if rebuilds { wanted.remove(.rebuild) }
         lastRun = .now
         if case .success = done.result { isLookedAt = true } else if done.holes != nil { isLookedAt = true }
-        if let damaged = done.damaged, !Task.isCancelled { checked = Self.checkedText(damaged) }
+        if let text = done.checked, !Task.isCancelled { checked = text }
         switch done.result {
         case .success(let outcome):
             let isNews = outcome.loaded > 0 || rebuilds || outcome.setAside != nil || !isSame(outcome.manifest)
@@ -478,12 +479,13 @@ final class ServerArchiveModel {
         }
     }
 
-    nonisolated private static func checkedText(_ damaged: Int) -> String {
-        switch damaged {
-        case 0: String(localized: "Alle Mails sind in Ordnung.")
-        case 1: String(localized: "1 Mail war beschädigt und wird neu geladen.")
-        default: String(localized: "\(damaged) Mails waren beschädigt und werden neu geladen.")
-        }
+    nonisolated static func checkedText(damaged: Int, unreadable: Int) -> String {
+        var parts: [String] = []
+        if damaged == 1 { parts.append(String(localized: "1 Mail war beschädigt und wird neu geladen.")) }
+        if damaged > 1 { parts.append(String(localized: "\(damaged) Mails waren beschädigt und werden neu geladen.")) }
+        if unreadable == 1 { parts.append(String(localized: "1 Mail ließ sich nicht lesen.")) }
+        if unreadable > 1 { parts.append(String(localized: "\(unreadable) Mails ließen sich nicht lesen.")) }
+        return parts.isEmpty ? String(localized: "Alle Mails sind in Ordnung.") : parts.joined(separator: " ")
     }
 
     nonisolated private static func freeSpace(_ root: URL) -> Int64? {
