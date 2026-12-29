@@ -21,7 +21,8 @@ public struct ArchiveSync: Sendable {
         public var manifest: ArchiveManifest
         /// Mails that came from the server in this run.
         public var loaded: Int
-        /// Mails the server could not deliver, or only damaged. The next run asks again.
+        /// Places whose mail the server could not deliver, or only damaged. The next run asks again.
+        /// 0: the copy has everything.
         public var missing: Int
         /// The folder with this copy's old journal, if the server's was another one (a server from a
         /// backup). Also when an earlier run set it aside, but did not get through; the latest of several.
@@ -35,7 +36,8 @@ public struct ArchiveSync: Sendable {
         case wrongPerson
         case serverTooOld, appTooOld
         case notEnoughSpace(needed: Int64, free: Int64)
-        /// The server's journal was another one again after starting over.
+        /// The server's journal does not fit what is here, and starting over did not help or was done
+        /// not long ago. The copy shows what is here.
         case keepsDiverging
 
         public var description: String {
@@ -45,22 +47,40 @@ public struct ArchiveSync: Sendable {
             case .appTooOld: String(localized: "Der MailKeeper-Server ist neuer als diese App. Bitte MailKeeper aktualisieren; die Kopie bleibt lesbar.")
             case .notEnoughSpace(let needed, let free):
                 String(localized: "Für die Kopie ist zu wenig Platz: Nötig sind \(Self.size(needed)), frei sind \(Self.size(free)).")
-            case .keepsDiverging: String(localized: "Das Archiv auf dem Server passt auch nach einem neuen Anfang nicht zur Kopie. Der nächste Abgleich versucht es wieder.")
+            case .keepsDiverging: String(localized: "Das Archiv auf dem Server passt im Moment nicht zur Kopie. Sie bleibt lesbar, der nächste Abgleich versucht es wieder.")
             }
         }
 
         private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
     }
 
-    /// The server's journal does not begin with what is here.
-    private struct Diverged: Error {}
+    /// The server's journal and what is here of it.
+    private enum Fit {
+        case good
+        /// The server does not deliver what it lists itself: no reason to doubt the journal here.
+        case unclear
+        /// The server's does not begin with what is here.
+        case diverged
+    }
 
     private enum Answer: Sendable {
         case mail(identity: String, loaded: Bool)
         case missing
+        /// 5xx, twice.
+        case refused(AdminClient.Failure)
     }
 
+    /// What the server says about a mail cannot be right: that mail is missing, the others go on.
+    private struct Undeliverable: Error {}
+
     private static let step = 200, atOnce = 4
+    /// The archive reads no larger file.
+    private static let maxMail: Int64 = 1 << 30
+    /// One mail the server cannot read is that mail's trouble; with this many it is the server's.
+    private static let maxRefused = 3
+    /// While no run gets through, a journal is set aside no more often than this: each time costs a
+    /// folder, and until all of the server's journal is here the copy shows less than it has.
+    private static let startOverAgain: TimeInterval = 6 * 3600
 
     private let client: ArchiveClient
     private let writer: ArchiveWriter
@@ -68,6 +88,8 @@ public struct ArchiveSync: Sendable {
     private let freeSpace: @Sendable () -> Int64?
     /// A first run can take hours: this often it looks what is new on the server, newest mails first.
     var lookAgain: Duration = .seconds(600)
+    /// For tests.
+    var now: @Sendable () -> Date = { Date() }
 
     /// `freeSpace`: bytes left where the copy is; nil: unknown, then nothing is checked.
     public init(client: ArchiveClient, writer: ArchiveWriter, marker: CopyMarker, freeSpace: @escaping @Sendable () -> Int64?) {
@@ -91,28 +113,36 @@ public struct ArchiveSync: Sendable {
         let here = try await writer.copyFileCounts().here
         if manifest.messages > here { pass.show(here, of: manifest.messages, progress) }
         while true {
-            do { try await takeJournal(manifest) } catch is Diverged {
-                guard !pass.startedOver else { throw Problem.keepsDiverging }
+            let lately = try await startedOverLately(), mayStartOver = !pass.startedOver && !lately
+            switch try await takeJournal(manifest, mayStartOver: mayStartOver) {
+            case .good: break
+            case .diverged where mayStartOver:
                 pass.startedOver = true
                 try await writer.resetCopy(settingJournalAsideAs: nameForAside())
                 manifest = try await look()
                 continue
+            case .diverged, .unclear:
+                await applyWhatIsHere()
+                throw Problem.keepsDiverging
             }
             try await writer.setMailboxRoles(manifest.roles)
             if try await loadMails(&pass, progress) { break }
             manifest = try await look()
         }
 
-        let missing = try await writer.copyFileCounts().missing
-        let aside = try await writer.setAside()
-        if !aside.names.isEmpty { try await writer.forgetSetAside() }
-        return Outcome(manifest: manifest, loaded: pass.loaded, missing: missing, setAside: aside.names.last, onlyHere: aside.onlyHere)
+        let missing = try await writer.copyCounts().missing
+        let asides = try await writer.journalsSetAside()
+        let onlyHere = asides.isEmpty ? 0 : try await writer.mailsOnly(in: asides)
+        if !asides.isEmpty { try await writer.forgetSetAside() }
+        return Outcome(manifest: manifest, loaded: pass.loaded, missing: missing, setAside: asides.last, onlyHere: onlyHere)
     }
 
     /// What one run keeps in mind.
     private struct Pass {
         var startedOver = false
         var loaded = 0
+        /// Mails the server answered with a 5xx.
+        var refused = 0
         var shown = Progress(loaded: 0, total: 0)
         /// How often the items of the last step were offered in a row.
         var offered: [String: Int] = [:]
@@ -137,14 +167,48 @@ public struct ArchiveSync: Sendable {
     private func checkSpace(for manifest: ArchiveManifest) async throws {
         let hasMails = !((try? FileManager.default.contentsOfDirectory(atPath: writer.layout.blobsURL.path)) ?? []).isEmpty
         guard try await writer.copiedFiles().isEmpty, !hasMails, let free = freeSpace() else { return }
-        let bytes = min(max(manifest.bytes, 0), .max / 4)
-        let needed = bytes + bytes / 4 + (1 << 30)  // the index, and room to work
+        let bytes = manifest.files.reduce(manifest.bytes) { Self.sum($0, $1.size) }
+        let needed = Self.sum(Self.sum(bytes, bytes / 4), 1 << 30)  // the index, and room to work
         guard free >= needed else { throw Problem.notEnoughSpace(needed: needed, free: free) }
     }
 
-    /// In UTC, so that they sort; a second one within a second gets a number.
+    /// The numbers are the server's: one too large must not end the app.
+    private static func sum(_ a: Int64, _ b: Int64) -> Int64 {
+        let (sum, tooLarge) = a.addingReportingOverflow(b)
+        return tooLarge ? .max : sum
+    }
+
+    // MARK: Starting over
+
+    /// In UTC, so that they sort.
+    private static func aside(_ time: Date) -> String {
+        "journal-" + time.formatted(Date.ISO8601FormatStyle(dateSeparator: .omitted, timeSeparator: .omitted))
+    }
+
+    /// And no run got through since then. A name from the future (the clock was wrong) does not count.
+    private func startedOverLately() async throws -> Bool {
+        let now = now(), latest = Self.aside(now), earliest = Self.aside(now - Self.startOverAgain)
+        return try await writer.journalsSetAside().map { $0.prefix(latest.count) }.contains { $0 > earliest && $0 <= latest }
+    }
+
+    /// The copy shows everything that is on this disk, whatever the server does. An error here must not
+    /// hide the reason why the run ends.
+    private func applyWhatIsHere() async {
+        do {
+            while true {
+                let items = try await writer.nextCopyItems(limit: Self.step)
+                guard !items.isEmpty else { return }
+                let shas = items.flatMap(\.shas), identified = try await writer.knownFiles(among: shas).identified
+                // Out of the way of the others until the next run.
+                let notHere = shas.filter { !identified.contains($0) || !writer.layout.blobs.contains($0) }
+                try await writer.applyCopied(items, identities: [:], missing: Set(notHere))
+            }
+        } catch {}
+    }
+
+    /// A second one within a second gets a number.
     private func nameForAside() -> String {
-        let first = "journal-" + Date().formatted(Date.ISO8601FormatStyle(dateSeparator: .omitted, timeSeparator: .omitted))
+        let first = Self.aside(now())
         var name = first, number = 1
         while FileManager.default.fileExists(atPath: writer.layout.root.appending(path: name).path) {
             number += 1
@@ -155,32 +219,42 @@ public struct ArchiveSync: Sendable {
 
     // MARK: Journal
 
-    private func takeJournal(_ manifest: ArchiveManifest) async throws {
+    /// Fetches what is new. If the run may start over, it ends at the first file that has diverged;
+    /// otherwise the other files are still brought up to date.
+    private func takeJournal(_ manifest: ArchiveManifest, mayStartOver: Bool) async throws -> Fit {
         let known = try await writer.copiedFiles()
         let there = Dictionary(manifest.files.map { ($0.name, $0) }) { $1 }
-        for (name, here) in known {
-            guard let file = there[name], file.size >= here.size else { throw Diverged() }
-        }
+        var fit = known.allSatisfy { there[$0.key]?.size ?? -1 >= $0.value.size } ? Fit.good : .diverged
         // Decisions first: no mail shows up that is in the trash.
         let isAboutMails = { (name: String) in !name.hasPrefix(JournalEvent.archiveAccount + "/") }
         let files = there.values.sorted { isAboutMails($0.name) == isAboutMails($1.name) ? $0.name < $1.name : isAboutMails($1.name) }
         for file in files {
-            var here = known[file.name] ?? CopiedFile(size: 0, sha256: sha256Hex(Data()))
-            while here.size < file.size {
-                try Task.checkCancellation()
-                let piece: Data
-                do { piece = try await client.journal(file.name, from: here.size, sha: here.sha256) }
-                catch AdminClient.Failure.refused(status: 404, _, _) { throw Diverged() }
-                catch AdminClient.Failure.refused(status: 409, _, _) { throw Diverged() }
-                guard !piece.isEmpty else { throw Diverged() }  // it became shorter since the manifest
-                try await writer.appendCopied(piece, to: file.name, at: here.size)
-                guard let now = try await writer.copiedFiles()[file.name] else { throw Diverged() }
-                here = now
+            if fit == .diverged, mayStartOver { return fit }
+            switch try await take(file, from: known[file.name] ?? CopiedFile(size: 0, sha256: sha256Hex(Data()))) {
+            case .good: break
+            case .unclear: if fit == .good { fit = .unclear }
+            case .diverged: fit = .diverged
             }
-            // Also for a file with nothing new. Beyond that size the server has written meanwhile; then
-            // the next piece proves the beginning.
-            guard here.size > file.size || here.sha256 == file.sha256 else { throw Diverged() }
         }
+        return fit
+    }
+
+    private func take(_ file: ArchiveManifest.File, from start: CopiedFile) async throws -> Fit {
+        var here = start
+        while here.size < file.size {
+            try Task.checkCancellation()
+            let piece: Data
+            do { piece = try await client.journal(file.name, from: here.size, sha: here.sha256) }
+            catch AdminClient.Failure.refused(status: 404, _, _) { return .unclear }
+            catch AdminClient.Failure.refused(status: 409, _, _) { return .diverged }
+            guard !piece.isEmpty else { return .unclear }
+            try await writer.appendCopied(piece, to: file.name, at: here.size)
+            guard let now = try await writer.copiedFiles()[file.name], now.size > here.size else { return .unclear }
+            here = now
+        }
+        // Also for a file with nothing new. Beyond that size the server has written meanwhile (or its
+        // file is shorter than this one, which was seen before).
+        return here.size > file.size || here.sha256 == file.sha256 ? .good : .diverged
     }
 
     // MARK: Mails
@@ -217,6 +291,10 @@ public struct ArchiveSync: Sendable {
             try await ask(for: open) { sha, answer in
                 switch answer {
                 case .missing: missing.insert(sha)
+                case .refused(let refusal):
+                    pass.refused += 1
+                    guard pass.refused < Self.maxRefused else { throw refusal }
+                    missing.insert(sha)
                 case .mail(let identity, let loaded):
                     identities[sha] = identity
                     if loaded { pass.loaded += 1 }
@@ -231,7 +309,7 @@ public struct ArchiveSync: Sendable {
 
     /// A few at a time. After an error nothing new is asked for, but what is under way may arrive:
     /// it would have to be loaded again otherwise.
-    private func ask(for shas: [String], _ take: (String, Answer) -> Void) async throws {
+    private func ask(for shas: [String], _ take: (String, Answer) throws -> Void) async throws {
         try await withThrowingTaskGroup(of: (String, Answer).self) { group in
             var waiting = shas.makeIterator(), failure: (any Error)?
             for sha in (0..<Self.atOnce).compactMap({ _ in waiting.next() }) { group.addTask { (sha, try await ask(for: sha)) } }
@@ -239,7 +317,7 @@ public struct ArchiveSync: Sendable {
                 switch result {
                 case .failure(let error): failure = failure ?? error
                 case .success(let (sha, answer)):
-                    take(sha, answer)
+                    do { try take(sha, answer) } catch { failure = failure ?? error }
                     if failure == nil, let next = waiting.next() { group.addTask { (next, try await ask(for: next)) } }
                 }
             }
@@ -247,34 +325,50 @@ public struct ArchiveSync: Sendable {
         }
     }
 
+    /// Twice, if need be: a mail may be damaged on the way, or the server in trouble for a moment.
     private func ask(for sha: String) async throws -> Answer {
-        do {
-            if let identity = try await identityOfFileHere(sha) { return .mail(identity: identity, loaded: false) }
-            for _ in 0..<2 {  // damaged on the way, perhaps; twice, and it is damaged on the server
+        var refusal: AdminClient.Failure?
+        for _ in 0..<2 {
+            refusal = nil
+            do {
+                if let identity = try await identityOfFileHere(sha) { return .mail(identity: identity, loaded: false) }
                 if let identity = try await load(sha) { return .mail(identity: identity, loaded: true) }
+            } catch is Undeliverable { return .missing }
+            catch AdminClient.Failure.refused(status: 404, _, _) { return .missing }
+            catch let error as AdminClient.Failure {
+                guard case .refused(let status, _, _) = error, status >= 500 else { throw error }
+                refusal = error
             }
-            return .missing
-        } catch AdminClient.Failure.refused(status: 404, _, _) { return .missing }
+        }
+        return refusal.map(Answer.refused) ?? .missing
     }
 
     /// The mail is here, but which message it is got lost with the index. nil: to be loaded.
     private func identityOfFileHere(_ sha: String) async throws -> String? {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: writer.layout.blobs.url(for: sha).path)
+        let blobs = writer.layout.blobs
+        let attributes = try? FileManager.default.attributesOfItem(atPath: blobs.url(for: sha).path)
         guard let size = (attributes?[.size] as? NSNumber)?.int64Value, size > 0 else { return nil }
-        do {
-            let answer = try await client.blob(sha, from: size)
-            return answer.size == size ? answer.identity : nil
-        } catch AdminClient.Failure.refused(status: 400, _, _) { return nil }  // smaller there
+        var answer: (data: Data, size: Int64, identity: String)?
+        do { answer = try await client.blob(sha, from: size) } catch AdminClient.Failure.refused(status: 400, _, _) {}  // smaller there
+        if answer?.size != size {
+            // One of the two is damaged. If it is the server's, only the identity is wanted.
+            guard (try? blobs.verify(sha)) == true else { return nil }
+            if answer == nil { answer = try await client.blob(sha, from: 0) }
+        }
+        guard let identity = answer?.identity, !identity.isEmpty else { throw Undeliverable() }
+        return identity
     }
 
     /// nil: what came is not this mail.
     private func load(_ sha: String) async throws -> String? {
-        var mail = Data()
+        var mail = Data(), size: Int64?
         while true {
             try Task.checkCancellation()
             let piece: (data: Data, size: Int64, identity: String)
             do { piece = try await client.blob(sha, from: Int64(mail.count)) }
             catch AdminClient.Failure.refused(status: 400, _, _) { return nil }  // became shorter
+            guard piece.size <= Self.maxMail, size == nil || size == piece.size, !piece.identity.isEmpty else { throw Undeliverable() }
+            size = piece.size
             mail.append(piece.data)
             if mail.count >= piece.size || piece.data.isEmpty { return try writer.storeCopied(mail, as: sha) ? piece.identity : nil }
         }

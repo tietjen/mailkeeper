@@ -3794,12 +3794,12 @@
         }
       }
     },
-    "Das Archiv auf dem Server passt auch nach einem neuen Anfang nicht zur Kopie. Der nächste Abgleich versucht es wieder.": {
+    "Das Archiv auf dem Server passt im Moment nicht zur Kopie. Sie bleibt lesbar, der nächste Abgleich versucht es wieder.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The archive on the server does not match the copy even after starting over. The next sync will try again."
+            "value": "The archive on the server does not match the copy at the moment. The copy stays readable, the next sync will try again."
           }
         }
       }

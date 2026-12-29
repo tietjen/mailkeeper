@@ -122,8 +122,10 @@ default:
             let pages = try DevicePages(store: devices, web: web, users: mcp.users, proxySecret: secret.trimmingCharacters(in: .whitespacesAndNewlines),
                                         timeZone: zone) { print($0) }
             let api = try AccessAPI(config: config, devices: devices, pages: pages, trigger: trigger) { print($0) }
-            // idle: also the time a piece of 8 MiB has on a slow line, during which nothing is read
-            await serve("access", on: address, maxBody: AccessAPI.maxBody, idleSeconds: 300, maxConnections: 32) { await api.handle($0) }
+            // idle: nothing is read while an answer goes out, so this is also the time answers have on a slow
+            // line. A copy asks for four pieces of 8 MiB at once: 270 s at 1 Mbit/s. Cut off there, it
+            // would ask for the same four again, and never get any further.
+            await serve("access", on: address, maxBody: AccessAPI.maxBody, idleSeconds: 900, maxConnections: 32) { await api.handle($0) }
         } catch {
             FileHandle.standardError.write(Data("mailkeeperd: access: \(error)\n".utf8))
             exit(2)

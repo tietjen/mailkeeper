@@ -66,8 +66,15 @@ public struct ArchiveClient: Sendable {
 
     // MARK: The archive
 
+    /// Checked as a whole before anyone judges a copy by it: a name that cannot be one, or a file
+    /// listed twice, is no reason to doubt the journal that is here.
     public func manifest() async throws -> ArchiveManifest {
-        try Self.decode(ArchiveManifest.self, try await line.send("GET", "/v1/archive").data)
+        let manifest = try Self.decode(ArchiveManifest.self, try await line.send("GET", "/v1/archive").data)
+        guard manifest.messages >= 0, manifest.bytes >= 0, Set(manifest.files.map(\.name)).count == manifest.files.count,
+              manifest.files.allSatisfy({ ArchiveWriter.isJournalFile($0.name) && $0.size >= 0 && BlobStore.isValidSHA($0.sha256) }) else {
+            throw AdminClient.Failure.notTheAPI
+        }
+        return manifest
     }
 
     /// Whole lines of a journal file (`ArchiveManifest.File.name`) from `from` on; `sha`: of
@@ -80,12 +87,13 @@ public struct ArchiveClient: Sendable {
     }
 
     /// A mail from `from` on, at most 8 MiB of it; `size`: of the whole mail, `identity`: which
-    /// message it is. `from` = `size` gives the last two alone. 404: the server does not have it.
+    /// message it is, "" if the server did not say so in a way to be understood. `from` = `size` gives
+    /// the last two alone. 404: the server does not have it.
     public func blob(_ sha: String, from: Int64) async throws -> (data: Data, size: Int64, identity: String) {
         let (data, response) = try await line.send("GET", "/v1/blobs/\(sha)?from=\(from)")
-        guard let size = response.value(forHTTPHeaderField: "X-Mail-Size").flatMap({ Int64($0) }),
-              let identity = response.value(forHTTPHeaderField: "X-Mail-Identity").flatMap(Self.text(base64url:)) else { throw AdminClient.Failure.notTheAPI }
-        return (data, size, identity)
+        guard let size = response.value(forHTTPHeaderField: "X-Mail-Size").flatMap({ Int64($0) }), size >= 0,
+              let identity = response.value(forHTTPHeaderField: "X-Mail-Identity") else { throw AdminClient.Failure.notTheAPI }
+        return (data, size, Self.text(base64url: identity) ?? "")
     }
 
     /// Asks the server to fetch this person's accounts now. It is noted, not done, when this returns.

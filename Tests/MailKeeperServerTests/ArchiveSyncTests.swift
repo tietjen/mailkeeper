@@ -547,7 +547,7 @@ struct ArchiveSyncTests {
             if FileManager.default.fileExists(atPath: hit.path) { try? Data("kaputt".utf8).write(to: hit) }
         }
         #expect(server.askedMails.filter { $0.contains(hit.deletingPathExtension().lastPathComponent) }.count == 2)
-        #expect(outcome.missing == 3)
+        #expect(outcome.missing == 4)  // places: one of the others is in two folders
         server.quiet()
         #expect(try await copy.run().missing == 0)
         try copy.isLike(server)
@@ -582,12 +582,16 @@ struct ArchiveSyncTests {
     @Test func tooLittleSpaceIsSaidBefore() async throws {
         let server = try await Server()
         let copy = try Copy(of: server)
-        let bytes = try await copy.client.manifest().bytes, needed = bytes + bytes / 4 + (1 << 30)
+        let manifest = try await copy.client.manifest(), bytes = manifest.files.reduce(manifest.bytes) { $0 + $1.size }, needed = bytes + bytes / 4 + (1 << 30)
         server.quiet()
         await #expect(throws: ArchiveSync.Problem.notEnoughSpace(needed: needed, free: needed - 1)) {
             try await copy.sync(free: needed - 1).run { _ in }
         }
         #expect(server.asked == ["/v1/archive"])
+        // whatever the server says, it is a number
+        server.onAnswer { _, answer in edited(answer) { $0["bytes"] = Int64.max } }
+        await #expect(throws: ArchiveSync.Problem.notEnoughSpace(needed: .max, free: 5)) { try await copy.sync(free: 5).run { _ in } }
+        server.quiet()
         _ = try await copy.sync(free: needed).run { _ in }
         // later only what is new comes, and that is little
         _ = try await copy.sync(free: 0).run { _ in }
@@ -612,6 +616,204 @@ struct ArchiveSyncTests {
         #expect(try mailFiles(copy.layout).isEmpty)
     }
 
+    // MARK: A server that is wrong
+
+    private enum Wrong: CaseIterable { case checksums, aFileThatIsNotThere, aFileOfOursThatIsNotThere }
+
+    /// The app asks every minute. That must neither fill the disk nor leave the person without mails.
+    @Test(arguments: Wrong.allCases)
+    private func aServerThatStaysInconsistentDoesNotEmptyTheCopy(how: Wrong) async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        try await copy.run()
+        _ = try await server.writer.updateFlags(account: "parasec", mailbox: "INBOX", uidValidity: 7, [RemoteFlags(uid: 2, flags: ["\\Seen"])])
+        let whole = try facts(server.writer)
+        func isBad() {
+            server.quiet()
+            server.onAnswer { path, answer in
+                if how == .aFileOfOursThatIsNotThere, path.hasPrefix("/v1/journal/parasec/") { return AdminAPI.refusal(AdminError(404, "not_found", "no")) }
+                guard path == "/v1/archive", how != .aFileOfOursThatIsNotThere else { return answer }
+                return edited(answer) { json in
+                    let files = json["files"] as? [[String: Any]] ?? []
+                    let zeros = String(repeating: "0", count: 64)
+                    json["files"] = how == .checksums ? files.map { $0.merging(["sha256": zeros]) { $1 } }
+                        : [["name": "aaa/2026-01.jsonl", "size": 5, "sha256": zeros]] + files
+                }
+            }
+        }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        // only checksums speak against the journal here; starting over is no use for the others
+        let asides = how == .checksums ? [1, 1, 1, 2, 2] : [0, 0, 0, 0, 0]
+        for (minutes, expected) in zip([0.0, 1, 300, 361, 362], asides) {
+            isBad()
+            var sync = copy.sync()
+            sync.now = { start + minutes * 60 }
+            await #expect(throws: ArchiveSync.Problem.keepsDiverging) { try await sync.run { _ in } }
+            #expect(try copy.asides.count == expected, "\(minutes)")
+            let now = try facts(copy.writer)
+            for key in ["messages", "files", "decisions", "placements"] { #expect(now[key] == whole[key], "\(minutes) \(key)") }
+            #expect(server.askedMails.isEmpty)
+        }
+        // healthy again: at once, not only after six hours
+        server.quiet()
+        var sync = copy.sync()
+        sync.now = { start + 363 * 60 }
+        let outcome = try await sync.run { _ in }
+        #expect((outcome.setAside != nil) == (how == .checksums) && outcome.onlyHere == 0 && outcome.missing == 0)
+        try copy.isLike(server)
+        #expect(try await copy.run().setAside == nil)
+    }
+
+    /// What is listed is checked before anything here is judged by it.
+    @Test func aListThatCannotBeRightChangesNothing() async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        try await copy.run()
+        let good: [String: Any] = ["name": "neu/2026-01.jsonl", "size": 5, "sha256": sha256Hex(Data())]
+        let bad: [[[String: Any]]] = [("name", "../2026-01.jsonl"), ("name", "a/../b.jsonl"), ("name", ""), ("size", -1), ("sha256", "x")].map { (field: String, value: Any) in
+            [good.merging([field: value]) { $1 }]
+        } + [[good, good]]
+        for files in bad {
+            for alone in [false, true] {
+                server.quiet()
+                server.onAnswer { [data = try JSONSerialization.data(withJSONObject: files)] _, answer in
+                    edited(answer) { json in
+                        let more = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+                        json["files"] = (alone ? [] : json["files"] as? [[String: Any]] ?? []) + more
+                    }
+                }
+                await #expect(throws: AdminClient.Failure.notTheAPI, "\(files)") { try await copy.run() }
+                #expect(server.asked == ["/v1/archive"])
+            }
+        }
+        for field in ["bytes", "messages"] {
+            server.onAnswer { _, answer in edited(answer) { $0[field] = -1 } }
+            await #expect(throws: AdminClient.Failure.notTheAPI) { try await copy.run() }
+        }
+        #expect(try copy.asides.isEmpty)
+        try copy.isLike(server)
+    }
+
+    /// That mail is missing, the others are here.
+    @Test(arguments: ["huge", "changes", "empty piece", "no identity"])
+    func aMailDescribedWronglyDoesNotStopTheOthers(what: String) async throws {
+        let server = try await Server()
+        let big = try await server.add(mail("big@example.org", subject: "Groß", body: String(repeating: "x", count: 9 << 20)), uid: 30)
+        let copy = try Copy(of: server)
+        server.onAnswer { path, answer in
+            guard path.contains(big) else { return answer }
+            var other = answer
+            func set(_ name: String, _ value: String) { other.headers = other.headers.map { $0.0 == name ? (name, value) : $0 } }
+            let isFirst = path.hasSuffix("from=0")
+            switch what {
+            case "huge": set("X-Mail-Size", String(2 << 30))
+            case "changes": if !isFirst { set("X-Mail-Size", String(20 << 20)) }
+            case "empty piece": if !isFirst { other.body = Data() }
+            default: set("X-Mail-Identity", "")
+            }
+            return other
+        }
+        let outcome = try await copy.run()
+        #expect(outcome.missing == 1 && outcome.loaded == 8)
+        #expect(server.askedMails.filter { $0.contains(big) }.count <= 4)
+        #expect(!copy.layout.blobs.contains(big))
+        server.quiet()
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+    }
+
+    @Test func answersHaveALimit() async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        for part in ["/v1/archive", "/v1/journal/", "/v1/blobs/"] {
+            server.onAnswer { path, answer in
+                guard path.hasPrefix(part) else { return answer }
+                return HTTPResponse(status: 200, headers: answer.headers, body: answer.body + Data(repeating: 0x0A, count: 10 << 20))
+            }
+            await #expect(throws: AdminClient.Failure.notTheAPI, "\(part)") { try await copy.run() }
+        }
+        server.onAnswer { path, answer in
+            guard path.hasPrefix("/v1/blobs/") else { return answer }
+            return HTTPResponse(status: 200, headers: answer.headers.map { $0.0 == "X-Mail-Size" ? ($0.0, "-1") : $0 }, body: answer.body)
+        }
+        await #expect(throws: AdminClient.Failure.notTheAPI) { try await copy.run() }
+        server.quiet()
+        try await copy.run()
+        try copy.isLike(server)
+
+        // one that never ends and does not say so
+        final class Count: @unchecked Sendable { let lock = NSLock(); var megabytes = 0 }
+        let count = Count(), limit = 300
+        let endless = try LoopbackHTTPServer { _, send in
+            _ = send(Data("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".utf8))
+            let megabyte = Data(repeating: 0x20, count: 1 << 20)
+            for _ in 0..<limit where send(megabyte) { count.lock.withLock { count.megabytes += 1 } }
+        }
+        defer { endless.stop() }
+        let client = try #require(ArchiveClient(address: URL(string: "http://127.0.0.1:\(endless.port)")!, token: token))
+        defer { client.close() }
+        await #expect(throws: AdminClient.Failure.notTheAPI) { try await client.manifest() }
+        #expect(count.lock.withLock { count.megabytes } < 100)
+    }
+
+    /// One mail the server cannot read is that mail's trouble, three are the server's.
+    @Test(arguments: [1, 2, 3])
+    func aMailTheServerCannotReadIsMissing(count: Int) async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        let hit = [1, 3, 6].prefix(count).map { sha256Hex(mail("\($0)@example.org", subject: "Mail \($0)")) }
+        server.onAnswer { path, answer in
+            hit.contains(where: path.contains) ? AdminAPI.refusal(AdminError(503, "unavailable", "no")) : answer
+        }
+        if count < 3 {
+            let outcome = try await copy.run()
+            #expect(outcome.missing == count && outcome.loaded == 8 - count)
+            for sha in hit { #expect(server.askedMails.filter { $0.contains(sha) }.count == 2) }
+        } else {
+            await #expect(throws: AdminClient.Failure.refused(status: 503, code: "unavailable", message: "no")) { try await copy.run() }
+        }
+        server.quiet()
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+    }
+
+    /// In trouble only for a moment.
+    @Test func aMailRefusedOnceIsAskedForOnceMore() async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        server.onAnswer { [weak server] path, answer in
+            guard path.hasPrefix("/v1/blobs/"), server?.asked.filter({ $0 == path }).count == 1 else { return answer }
+            return AdminAPI.refusal(AdminError(503, "unavailable", "no"))
+        }
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+    }
+
+    /// The index is lost and the mail is here, undamaged. What the server says about it decides.
+    @Test(arguments: ["gone", "longer", "shorter"])
+    func aGoodFileWaitsOnlyForItsIdentity(there: String) async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        try await copy.run()
+        try copy.closed {
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: copy.layout.indexURL.path + suffix) }
+        }
+        let data = mail("1@example.org", subject: "Mail 1"), file = server.writer.layout.blobs.url(for: sha256Hex(data))
+        switch there {
+        case "gone": try FileManager.default.removeItem(at: file)
+        case "longer": try (data + data).write(to: file)
+        default: try data.dropLast(9).write(to: file)
+        }
+        let outcome = try await copy.run()
+        #expect(outcome.missing == (there == "gone" ? 1 : 0) && outcome.loaded == 0)
+        #expect(try copy.layout.blobs.verify(sha256Hex(data)))
+        if there != "gone" { #expect(try facts(copy.writer) == facts(server.writer)) }
+        // the server is repaired
+        try data.write(to: file)
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+    }
+
     /// Revoked, or in trouble: the run ends and says so, what is here stays.
     @Test(arguments: [401, 503])
     func aRefusalInTheMiddleEndsTheRun(status: Int) async throws {
@@ -622,7 +824,8 @@ struct ArchiveSyncTests {
             return AdminAPI.refusal(AdminError(status, "code", "no"))
         }
         await #expect(throws: AdminClient.Failure.refused(status: status, code: "code", message: "no")) { try await copy.run() }
-        #expect(try mailFiles(copy.layout).count == 3 && server.askedMails.count <= 7)
+        #expect(try mailFiles(copy.layout).count == 3)
+        #expect(server.askedMails.count <= (status == 401 ? 7 : 15))  // a 503 is asked once more; the third mail with one is the last
         server.quiet()
         #expect(try await copy.run().loaded == 5)
         try copy.isLike(server)

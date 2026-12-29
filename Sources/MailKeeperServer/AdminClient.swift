@@ -117,11 +117,15 @@ public struct AdminClient: Sendable {
 private struct DeviceList: Decodable { var devices: [Device.Info] }
 
 /// The way to a server, for its two APIs (`AdminClient`, `ArchiveClient`): the token goes to one
-/// address and nowhere else.
+/// address and nowhere else, and no answer gets longer than the longest one there is.
 struct ServerLine: Sendable {
+    /// 8 MiB is the server's own limit for a piece; the rest is for JSON.
+    static let maxAnswer = Int(ArchiveFeed.maxAnswer) + 1 << 20
+
     let base: URL
     private let token: String
     private let session: URLSession
+    private let answers = Answers()
 
     /// `idle`: seconds without a single byte after which the other end counts as gone. An answer
     /// that keeps coming may take longer.
@@ -129,7 +133,7 @@ struct ServerLine: Sendable {
         guard let base = AdminClient.base(address), !token.isEmpty, token.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
         self.base = base
         self.token = token
-        session = URLSession(configuration: Self.settings(scheme: base.scheme, idle: idle), delegate: PaperlessClient.NoRedirects(), delegateQueue: nil)
+        session = URLSession(configuration: Self.settings(scheme: base.scheme, idle: idle), delegate: answers, delegateQueue: nil)
     }
 
     static func settings(scheme: String?, idle: TimeInterval) -> URLSessionConfiguration {
@@ -143,7 +147,8 @@ struct ServerLine: Sendable {
         return settings
     }
 
-    /// A session keeps its delegate until it is told to stop.
+    /// A session keeps its delegate until it is told to stop. No call after this one: Foundation
+    /// ends the process then.
     func close() { session.finishTasksAndInvalidate() }
 
     /// The answer to a call that went well; everything else is an `AdminClient.Failure`.
@@ -157,8 +162,8 @@ struct ServerLine: Sendable {
         if signed { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if data != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        let answer: Data, response: URLResponse
-        do { (answer, response) = try await session.data(for: request) } catch let error as URLError {
+        let answer: Data, response: URLResponse?
+        do { (answer, response) = try await answers.answer(to: session.dataTask(with: request)) } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
             throw AdminClient.Failure.unreachable(error.localizedDescription)
         }
@@ -168,6 +173,54 @@ struct ServerLine: Sendable {
             throw AdminClient.Failure.refused(status: response.statusCode, code: refusal.error.code, message: refusal.error.message)
         }
         return (answer, response)
+    }
+}
+
+/// The delegate of a `ServerLine`'s session. `URLSession.data(for:)` would take in an answer of any
+/// length before one could look at it.
+private final class Answers: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private struct Open {
+        var data = Data()
+        var isTooLong = false
+        let done: CheckedContinuation<(Data, URLResponse?), any Error>
+    }
+
+    private let lock = NSLock()
+    private var open: [Int: Open] = [:]
+
+    func answer(to task: URLSessionDataTask) async throws -> (Data, URLResponse?) {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { done in
+                lock.withLock { open[task.taskIdentifier] = Open(done: done) }
+                task.resume()  // cancelled already, it ends at once with that error
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let isTooLong = lock.withLock {
+            let id = dataTask.taskIdentifier
+            guard let so = open[id]?.data.count, so + data.count <= ServerLine.maxAnswer else {
+                open[id]?.isTooLong = true
+                return true
+            }
+            open[id]?.data.append(data)
+            return false
+        }
+        if isTooLong { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        guard let ended = lock.withLock({ open.removeValue(forKey: task.taskIdentifier) }) else { return }
+        if ended.isTooLong { return ended.done.resume(throwing: AdminClient.Failure.notTheAPI) }
+        if let error { return ended.done.resume(throwing: error) }
+        ended.done.resume(returning: (ended.data, task.response))
+    }
+
+    /// As in `PaperlessClient.NoRedirects`.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 

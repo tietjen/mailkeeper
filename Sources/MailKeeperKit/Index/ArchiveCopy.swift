@@ -297,17 +297,16 @@ extension ArchiveWriter {
         return (try count(false), try count(true))
     }
 
-    /// The same in mail files: one mail can wait at several places, and news about a mail that is here
-    /// (a flag) wait for none. `missing` does not count files that are here.
-    public func copyFileCounts() throws -> (here: Int, waiting: Int, missing: Int) {
+    /// Mail files in the index, and those that wait to get there: one mail can wait at several places,
+    /// and news about a mail that is here (a flag) wait for none.
+    public func copyFileCounts() throws -> (here: Int, waiting: Int) {
         try requireCopy()
         let here = try db.queryOne("SELECT count(DISTINCT sha256) FROM message_blobs") { $0.int(0) } ?? 0
         let waiting = try db.queryOne("""
             SELECT count(DISTINCT sha256) FROM copy_queue
             WHERE sha256 IS NOT NULL AND missing = 0 AND sha256 NOT IN (SELECT sha256 FROM message_blobs)
             """) { $0.int(0) } ?? 0
-        let missing = try db.query("SELECT DISTINCT sha256 FROM copy_queue WHERE sha256 IS NOT NULL AND missing = 1") { $0.text(0) ?? "" }
-        return (Int(here), Int(waiting), missing.filter { !blobs.contains($0) }.count)
+        return (Int(here), Int(waiting))
     }
 
     public func retryMissing() throws {
@@ -352,15 +351,20 @@ extension ArchiveWriter {
         try db.transaction { try emptyIndex() }
     }
 
-    /// The journals set aside since `forgetSetAside`, and how many mails are here only because of them:
-    /// the server's journal, once it is here completely, neither has them nor says they were deleted.
-    public func setAside() throws -> (names: [String], onlyHere: Int) {
+    /// The folders of the journals set aside since `forgetSetAside`, the oldest first.
+    public func journalsSetAside() throws -> [String] {
         try requireCopy()
-        let names = try db.query("SELECT name FROM copy_aside ORDER BY name") { $0.text(0) ?? "" }
+        return try db.query("SELECT name FROM copy_aside ORDER BY name") { $0.text(0) ?? "" }
             .filter { FileManager.default.fileExists(atPath: layout.root.appending(path: $0).path) }
+    }
+
+    /// How many mails are here only because of these journals: the server's, once it is here
+    /// completely, neither has them nor says they were deleted.
+    public func mailsOnly(in asides: [String]) throws -> Int {
+        try requireCopy()
         let decoder = JSONDecoder()
         var old: Set<String> = []
-        for folder in names.map({ layout.root.appending(path: $0) }) {
+        for folder in asides.map({ layout.root.appending(path: $0) }) {
             for file in Self.journalFiles(in: folder) {
                 for line in try readFile(folder.appending(path: file).path).split(separator: 0x0A) {
                     guard let event = try? decoder.decode(JournalEvent.self, from: Data(line)), event.kind == .seen, let sha = event.sha256,
@@ -369,13 +373,12 @@ extension ArchiveWriter {
                 }
             }
         }
-        let onlyHere = try old.filter { sha in
+        return try old.filter { sha in
             // Never loaded, or deleted for good back then: not here either.
             guard blobs.contains(sha), try !isTombstoned("sha:" + sha) else { return false }
             return try db.queryOne("SELECT 1 FROM copy_queue WHERE sha256 = ?1 UNION ALL SELECT 1 FROM message_blobs WHERE sha256 = ?1 LIMIT 1",
                                    [.text(sha)]) { _ in true } == nil
-        }
-        return (names, onlyHere.count)
+        }.count
     }
 
     /// The person was told. The folders stay.
