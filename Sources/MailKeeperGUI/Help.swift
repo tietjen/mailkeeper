@@ -158,9 +158,9 @@ enum HelpBook {
             paragraphs: [
                 String(localized: "Das brauchst du nur, wenn du selbst einen MailKeeper-Server betreibst. Er ruft Postfächer rund um die Uhr ab, auch wenn dieser Mac aus ist, und führt ein Archiv je Person."),
             ] + (serverArchive ? [] : [
-                String(localized: "Unter Einstellungen › Server richtest du ihn ein. Die Mails auf dem Server zeigt die App nicht."),
+                String(localized: "Die Mails auf dem Server zeigt die App nicht."),
             ]) + [
-                String(localized: "Zum Einrichten brauchst du seine Adresse und das Token aus seiner Konfiguration. Das Token liegt im Schlüsselbund. „Trennen …“ löscht beides auf diesem Mac; der Server läuft weiter."),
+                String(localized: "Du richtest ihn unter Einstellungen › Server ein, mit seiner Adresse und dem Token aus seiner Konfiguration. Das Token liegt im Schlüsselbund. „Trennen …“ löscht beides auf diesem Mac; der Server läuft weiter."),
                 String(localized: "Ein Konto wird erst geprüft, dann gespeichert: Der Server meldet sich an und nennt die Ordner, und du wählst, welche er abruft. Spam und Papierkorb ruft er nie ab. Passwörter lassen sich setzen, aber nicht auslesen."),
                 String(localized: "Änderungen gelten ab dem nächsten Abruf; „Jetzt abrufen“ zieht ihn vor. Entfernst du ein Konto, bleiben die archivierten Mails auf dem Server."),
                 String(localized: "Ist Paperless auf dem Server eingerichtet, legst du hier auch fest, welche Anhänge er übergibt. Vor dem Sichern siehst du, wie viele Dokumente dazukämen."),
@@ -205,11 +205,12 @@ struct HelpWindow: View {
             List(shown, selection: $selection) { chapter in
                 Label(chapter.title, systemImage: chapter.symbol).tag(chapter.id)
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
             .searchable(text: $search, placement: .sidebar, prompt: Text("In der Hilfe suchen"))
             .overlay {
                 if shown.isEmpty { ContentUnavailableView.search(text: search) }
             }
+            // outermost: inside of `searchable` it has no effect, and the titles were cut off
+            .navigationSplitViewColumnWidth(min: 190, ideal: 230)
         } detail: {
             if let chapter = HelpBook.chapters.first(where: { $0.id == selection }) {
                 ScrollView {

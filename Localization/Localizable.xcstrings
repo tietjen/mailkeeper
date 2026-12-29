@@ -11664,12 +11664,12 @@
         }
       }
     },
-    "Unter Einstellungen › Server richtest du ihn ein. Die Mails auf dem Server zeigt die App nicht.": {
+    "Die Mails auf dem Server zeigt die App nicht.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You set it up in Settings › Server. The app does not show the mails on the server."
+            "value": "The app does not show the mails on the server."
           }
         }
       }
@@ -14236,12 +14236,12 @@
         }
       }
     },
-    "Zum Einrichten brauchst du seine Adresse und das Token aus seiner Konfiguration. Das Token liegt im Schlüsselbund. „Trennen …“ löscht beides auf diesem Mac; der Server läuft weiter.": {
+    "Du richtest ihn unter Einstellungen › Server ein, mit seiner Adresse und dem Token aus seiner Konfiguration. Das Token liegt im Schlüsselbund. „Trennen …“ löscht beides auf diesem Mac; der Server läuft weiter.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To set it up you need its address and the token from its configuration. The token is kept in the keychain. “Disconnect …” deletes both on this Mac; the server keeps running."
+            "value": "You set it up in Settings › Server, with its address and the token from its configuration. The token is kept in the keychain. “Disconnect …” deletes both on this Mac; the server keeps running."
           }
         }
       }

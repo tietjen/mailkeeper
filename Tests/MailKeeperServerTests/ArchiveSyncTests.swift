@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 import Testing
 import MailKeeperHTTP
@@ -551,7 +554,8 @@ struct ArchiveSyncTests {
     }
 
     /// The same while the server is inconsistent, with a damaged file that cannot be deleted.
-    @Test func aFileThatCannotBeDeletedDoesNotHoldTheRun() async throws {
+    @Test(.enabled(if: getuid() != 0, "root deletes in a folder without write permission"))
+    func aFileThatCannotBeDeletedDoesNotHoldTheRun() async throws {
         let server = try await Server()
         let copy = try Copy(of: server)
         try await copy.run()
