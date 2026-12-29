@@ -134,6 +134,16 @@
         }
       }
     },
+    "%@ Mails fehlen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ mails are missing"
+          }
+        }
+      }
+    },
     "%@ Mails gibt es nur noch hier. Sie sind danach weg.": {
       "localizations": {
         "en": {
@@ -893,6 +903,16 @@
         }
       }
     },
+    "%lld Mails ließen sich nicht lesen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld mails could not be read."
+          }
+        }
+      }
+    },
     "%lld Mails mit KI einordnen": {
       "localizations": {
         "en": {
@@ -1417,6 +1437,16 @@
         }
       }
     },
+    "1 Mail fehlt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 mail is missing"
+          }
+        }
+      }
+    },
     "1 Mail gibt es nur noch hier, sie ist aufgehoben.": {
       "localizations": {
         "en": {
@@ -1443,6 +1473,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 mail into the spam folder"
+          }
+        }
+      }
+    },
+    "1 Mail ließ sich nicht lesen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 mail could not be read."
           }
         }
       }
@@ -6531,6 +6571,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "External content is blocked"
+          }
+        }
+      }
+    },
+    "Fehlende Mails kann der Server gerade nicht liefern. MailKeeper fragt immer wieder nach.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server cannot deliver the missing mails right now. MailKeeper keeps asking."
           }
         }
       }
