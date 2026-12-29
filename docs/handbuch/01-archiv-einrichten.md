@@ -100,9 +100,10 @@ eingeschaltet hast. Das funktioniert, und du solltest dabei Folgendes wissen:
   einzeln. Nach einigen tausend neuen Mails laufen `fileproviderd` und `bird` eine Weile auf
   hoher Last, auch noch nach dem Ende des Abrufs. Das hört von selbst auf. Die paar Mails eines
   normalen Tages fallen kaum auf.
-- **Neue Archive belasten iCloud weniger.** Archive, die mit einer Version nach 0.3.2 angelegt
-  wurden, kommen mit höchstens 256 Unterordnern für die Mails aus. In älteren sind es bis zu
-  65.000, anfangs fast für jede Mail ein eigener. Sie funktionieren unverändert weiter und werden nicht umgebaut.
+- **Neue Archive belasten iCloud weniger.** Archive, die mit Version 0.4.0 oder neuer
+  angelegt wurden, kommen mit höchstens 256 Unterordnern für die Mails aus; ältere Versionen
+  können sie nicht öffnen. In früher angelegten Archiven sind es bis zu 65.000, anfangs fast für
+  jede Mail ein eigener. Sie funktionieren unverändert weiter und werden nicht umgebaut.
 - **Immer nur ein Mac zur selben Zeit.** Die Sperre, die zwei Programme voneinander fernhält,
   wirkt nur auf einem Mac. Arbeiten zwei Macs mit demselben Archiv, kann der Suchindex kaputtgehen.
   Beende MailKeeper auf dem einen Mac und warte, bis iCloud dort fertig hochgeladen und auf dem
