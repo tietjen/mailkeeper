@@ -8,7 +8,7 @@ import MailKeeperHTTP
 import MailKeeperKit
 
 /// The page where people approve and revoke their own devices, behind the same sign-in proxy as
-/// the web view of a mail:
+/// the web view of a mail, on a listener only that proxy gets to (`AccessSettings.pagesListen`):
 ///
 ///     GET  /geraete             their devices, and a field for a code
 ///     GET  /geraete?code=…      which device asks, with „Freigeben“ and „Ablehnen“
@@ -22,7 +22,8 @@ import MailKeeperKit
 public struct DevicePages: Sendable {
     enum Action: String { case approve, deny, revoke }
 
-    static let maxForm = 4 << 10
+    /// The largest body there is: a code or an id, and a token.
+    public static let maxForm = 4 << 10
 
     /// An answer other than the page asked for. `reason` is for the log.
     private struct Refused: Error {

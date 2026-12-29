@@ -915,7 +915,7 @@ private final class Server: @unchecked Sendable {
                  "jwksURL": "https://broker.example.org/jwks.json", "users": {"jan": "jan"}, "directTokenFile": "/run/a/direct",
                  "directPerson": "jan", "timeZone": "UTC",
                  "web": {"listen": "127.0.0.1:8090", "host": "mail.example.org", "proxySecretFile": "/run/a/proxy"}},
-         "access": {"listen": "127.0.0.1:8110", "allowedHosts": ["access.example.ziti:8729"], "devicesFile": "\(root.path)/devices/devices.json"},
+         "access": {"listen": "127.0.0.1:8110", "pagesListen": "127.0.0.1:8111", "allowedHosts": ["access.example.ziti:8729"], "devicesFile": "\(root.path)/devices/devices.json"},
          "people": [{"id": "jan", "archive": "\(root.path)/jan", "accounts": []}, {"id": "katja", "archive": "\(root.path)/katja", "accounts": []}]}
         """.utf8))
         devices = try DeviceStore(file: root.appending(path: "devices/devices.json"))
@@ -937,9 +937,7 @@ private final class Server: @unchecked Sendable {
     }
 
     private static func api(_ config: ServerConfig, _ devices: DeviceStore) throws -> AccessAPI {
-        let pages = try DevicePages(store: devices, web: config.mcp!.web!, users: config.mcp!.users, proxySecret: String(repeating: "p", count: 32),
-                                    timeZone: TimeZone(identifier: "UTC")!) { _ in }
-        return try AccessAPI(config: config, devices: devices, pages: pages, trigger: RunTrigger()) { _ in }
+        try AccessAPI(config: config, devices: devices, trigger: RunTrigger()) { _ in }
     }
 
     func stop() {

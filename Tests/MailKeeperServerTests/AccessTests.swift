@@ -24,7 +24,7 @@ private extension HTTPResponse {
     var visible: String { "\(status) \(headers.map { "\($0.0): \($0.1)" }) \(text)" }
 }
 
-/// jan and katja with an archive each, and the listener the device API and the approval page share.
+/// jan and katja with an archive each, and what the two listeners of `access` serve.
 private struct Bench {
     let root: URL
     let lines = LogLines()
@@ -32,6 +32,7 @@ private struct Bench {
     let config: ServerConfig
     let devices: DeviceStore
     let api: AccessAPI
+    let pages: DevicePages
 
     init(accounts: String = "[]", archives: Bool = true) async throws {
         root = FileManager.default.temporaryDirectory.appending(path: "mailkeeper-access-\(UUID().uuidString)").resolvingSymlinksInPath()
@@ -44,7 +45,7 @@ private struct Bench {
                  "jwksURL": "https://broker.example.org/jwks.json", "users": {"jan": "jan", "katja": "katja"}, "directTokenFile": "/run/a/direct",
                  "directPerson": "jan", "timeZone": "UTC",
                  "web": {"listen": "127.0.0.1:8090", "host": "\(pageHost)", "proxySecretFile": "/run/a/proxy"}},
-         "access": {"listen": "127.0.0.1:8110", "allowedHosts": ["Access.example.ziti:8729"], "devicesFile": "\(root.path)/devices/devices.json"},
+         "access": {"listen": "127.0.0.1:8110", "pagesListen": "127.0.0.1:8111", "allowedHosts": ["Access.example.ziti:8729"], "devicesFile": "\(root.path)/devices/devices.json"},
          "people": [{"id": "jan", "archive": "\(root.path)/jan", "accounts": \(accounts)},
                     {"id": "katja", "archive": "\(root.path)/katja", "accounts": \(accounts.replacingOccurrences(of: "jan@", with: "katja@"))}]}
         """
@@ -52,9 +53,9 @@ private struct Bench {
         try config.validate()
         devices = try DeviceStore(file: root.appending(path: "devices/devices.json"))
         let lines = lines
-        let pages = try DevicePages(store: devices, web: config.mcp!.web!, users: config.mcp!.users, proxySecret: proxySecret,
+        pages = try DevicePages(store: devices, web: config.mcp!.web!, users: config.mcp!.users, proxySecret: proxySecret,
                                     timeZone: TimeZone(identifier: "UTC")!) { lines.add($0) }
-        api = try AccessAPI(config: config, devices: devices, pages: pages, trigger: trigger) { lines.add($0) }
+        api = try AccessAPI(config: config, devices: devices, trigger: trigger) { lines.add($0) }
         guard archives else { return }
         try await fill("jan", [mail("a@example.org", subject: "Rechnung"), mail("b@example.org", subject: "Geheim")])
         try await fill("katja", [mail("k@example.org", subject: "Befund")])
@@ -79,6 +80,11 @@ private struct Bench {
         var headers = ["host": host].merging(extra) { $1 }
         if let token { headers["authorization"] = "Bearer \(token)" }
         return await api.handle(HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8)))
+    }
+
+    /// The same request on the other port.
+    func callPages(_ method: String, _ path: String, host: String = pageHost, body: String = "", headers: [String: String]) async -> HTTPResponse {
+        await pages.handle(HTTPRequest(method: method, path: path, headers: ["host": host].merging(headers) { $1 }, body: Data(body.utf8)))
     }
 
     func manifest(_ token: String = jansToken) async throws -> ArchiveManifest {
@@ -242,21 +248,46 @@ struct AccessTests {
         }
     }
 
-    @Test func theApprovalPageIsNotReachableUnderTheAPIsName() async throws {
+    /// The overlay forwards the port of the device API as it is, and the caller writes the `Host`: with the
+    /// proxy's secret as well, whoever reaches that port could approve a device for anybody.
+    @Test func thePortOfTheDevicesHasNoApprovalPage() async throws {
+        let bench = try await Bench()
+        try await bench.pair()
+        let code = try await bench.devices.request(name: "Fremd", tokenDigest: unknownSHA).code
+        let signedIn = ["authorization": "Basic " + Data("x:\(proxySecret)".utf8).base64EncodedString(), "x-forwarded-preferred-username": "jan"]
+        let own = signedIn.merging(["origin": "https://\(pageHost)", "content-type": "application/x-www-form-urlencoded"]) { $1 }
+        for host in [apiHost, pageHost, "Mail.Example.org:443", "mail.example.org:8110", "127.0.0.1:8110"] {
+            for (token, headers) in [(nil, signedIn), (nil, own), (nil, [:]), (jansToken, [:]), (jansToken, ["x-forwarded-preferred-username": "jan"])] {
+                for (method, path) in [("GET", ""), ("GET", "?code=\(code)"), ("POST", "/freigeben"), ("POST", "/ablehnen"), ("POST", "/sperren")] {
+                    let body = "code=\(code)&token=x"
+                    let r = await bench.call(method, "/geraete" + path, token: token, host: host, body: body, headers: headers)
+                    let nothing = await bench.call(method, "/gibtsnicht" + path, token: token, host: host, body: body, headers: headers)
+                    #expect(r.visible == nothing.visible && r.status >= 400, "\(host) \(method) \(path)")
+                }
+            }
+        }
+        #expect(await bench.devices.devices(person: nil).count == 1)
+    }
+
+    @Test func thePortOfThePageHasNoDeviceInterface() async throws {
         let bench = try await Bench()
         try await bench.pair()
         let signedIn = ["authorization": "Basic " + Data("x:\(proxySecret)".utf8).base64EncodedString(), "x-forwarded-preferred-username": "jan"]
         for host in [pageHost, "Mail.Example.org:443"] {
-            let page = await bench.call("GET", "/geraete", token: nil, host: host, headers: signedIn)
+            let page = await bench.callPages("GET", "/geraete", host: host, headers: signedIn)
             #expect(page.status == 200 && page.text.contains("Deine Geräte"))
         }
-        #expect(await bench.call("GET", "/geraete", token: nil, headers: signedIn).status == 401)
-        let r = await bench.call("GET", "/geraete")
-        #expect(r.status == 404 && !r.text.contains("Geräte"))
-        // nor the API under the page's
-        #expect(await bench.call("GET", "/v1/archive", host: pageHost).status == 401)
-        #expect(await bench.call("GET", "/v1/archive", token: nil, host: pageHost, headers: signedIn).status == 404)
-        #expect(await bench.call("POST", "/v1/devices", token: nil, host: pageHost, headers: signedIn).status == 404)
+        let digest = #"{"name": "Mac", "tokenDigest": "\#(unknownSHA)"}"#
+        for (method, path) in ways + [("POST", "/v1/devices")] where path != "/" {
+            for headers in [signedIn, ["authorization": "Bearer \(jansToken)"], [:]] {
+                for host in [pageHost, apiHost] {
+                    let r = await bench.callPages(method, path, host: host, body: path == "/v1/devices" ? digest : "", headers: headers)
+                    let nothing = await bench.callPages(method, "/gibtsnicht", host: host, headers: headers)
+                    #expect(r.visible == nothing.visible && r.status >= 400, "\(host) \(method) \(path)")
+                }
+            }
+        }
+        #expect(await bench.devices.devices(person: "jan").count == 1)
     }
 
     @Test func aFullPoolIsSaidAndSeen() async throws {

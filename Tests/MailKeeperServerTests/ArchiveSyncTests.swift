@@ -43,7 +43,7 @@ private final class Server: @unchecked Sendable {
                  "jwksURL": "https://broker.example.org/jwks.json", "users": {"jan": "jan"}, "directTokenFile": "/run/a/direct",
                  "directPerson": "jan", "timeZone": "UTC",
                  "web": {"listen": "127.0.0.1:8090", "host": "mail.example.org", "proxySecretFile": "/run/a/proxy"}},
-         "access": {"listen": "127.0.0.1:8110", "allowedHosts": ["\(apiHost)"], "devicesFile": "\(root.path)/devices/devices.json"},
+         "access": {"listen": "127.0.0.1:8110", "pagesListen": "127.0.0.1:8111", "allowedHosts": ["\(apiHost)"], "devicesFile": "\(root.path)/devices/devices.json"},
          "people": [{"id": "jan", "archive": "\(root.path)/jan", "accounts": []}]}
         """
         config = try JSONDecoder().decode(ServerConfig.self, from: Data(json.utf8))
@@ -60,9 +60,7 @@ private final class Server: @unchecked Sendable {
     var archive: URL { root.appending(path: "jan") }
 
     private static func api(_ config: ServerConfig, _ devices: DeviceStore, _ trigger: RunTrigger) throws -> AccessAPI {
-        let pages = try DevicePages(store: devices, web: config.mcp!.web!, users: config.mcp!.users, proxySecret: String(repeating: "p", count: 32),
-                                    timeZone: TimeZone(identifier: "UTC")!) { _ in }
-        return try AccessAPI(config: config, devices: devices, pages: pages, trigger: trigger) { _ in }
+        try AccessAPI(config: config, devices: devices, trigger: trigger) { _ in }
     }
 
     func handle(_ request: HTTPRequest) async -> HTTPResponse { await lock.withLock { api }.handle(request) }

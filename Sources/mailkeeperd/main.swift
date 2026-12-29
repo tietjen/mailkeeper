@@ -113,15 +113,17 @@ default:
     // Like `admin`: a start that fails ends the process.
     if !once, let settings = config.access {
         guard let devices, let mcp = config.mcp, let web = mcp.web, let zone = TimeZone(identifier: mcp.timeZone),
-              let address = MCPSettings.hostPort(settings.listen) else {
-            FileHandle.standardError.write(Data("mailkeeperd: access: needs listen, mcp.web and mcp.timeZone\n".utf8))
+              let address = MCPSettings.hostPort(settings.listen), let pagesAddress = MCPSettings.hostPort(settings.pagesListen) else {
+            FileHandle.standardError.write(Data("mailkeeperd: access: needs listen, pagesListen, mcp.web and mcp.timeZone\n".utf8))
             exit(2)
         }
         do {
             let secret = FileManager.default.contents(atPath: web.proxySecretFile).flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let pages = try DevicePages(store: devices, web: web, users: mcp.users, proxySecret: secret.trimmingCharacters(in: .whitespacesAndNewlines),
                                         timeZone: zone) { print($0) }
-            let api = try AccessAPI(config: config, devices: devices, pages: pages, trigger: trigger) { print($0) }
+            let api = try AccessAPI(config: config, devices: devices, trigger: trigger) { print($0) }
+            // Small answers for people who click: as the web view of a mail has it.
+            await serve("devices", on: pagesAddress, maxBody: DevicePages.maxForm, idleSeconds: 60, maxConnections: 8) { await pages.handle($0) }
             // idle: nothing is read while an answer goes out, so this is also the time answers have on a slow
             // line. A copy asks for four pieces of 8 MiB at once: 270 s at 1 Mbit/s. Cut off there, it
             // would ask for the same four again, and never get any further.

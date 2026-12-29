@@ -36,7 +36,7 @@ private struct Bench {
     }
 
     var accessJSON: String {
-        #"{"listen": "127.0.0.1:8110", "allowedHosts": ["access.example.ziti:8729"], "devicesFile": "\#(root.path)/devices/devices.json"}"#
+        #"{"listen": "127.0.0.1:8110", "pagesListen": "127.0.0.1:8111", "allowedHosts": ["access.example.ziti:8729"], "devicesFile": "\#(root.path)/devices/devices.json"}"#
     }
 
     func json(access: String? = nil, web: Bool = true) -> String {
@@ -297,7 +297,7 @@ struct DeviceTests {
     @Test func theAccessSectionIsReadAndOptional() throws {
         let bench = try Bench()
         let access = try #require(try bench.config().access)
-        #expect(access.listen == "127.0.0.1:8110" && access.allowedHosts == ["access.example.ziti:8729"])
+        #expect(access.listen == "127.0.0.1:8110" && access.pagesListen == "127.0.0.1:8111" && access.allowedHosts == ["access.example.ziti:8729"])
         let without = bench.json().replacingOccurrences(of: #""access": \#(bench.accessJSON),"#, with: "")
         #expect(try bench.config(without).access == nil)
     }
@@ -308,6 +308,9 @@ struct DeviceTests {
         #expect(throws: ConfigError.self) { try bench.config(bench.json(web: false)) }
         for (what, with) in [("127.0.0.1:8110", "0.0.0.0:8110"), ("127.0.0.1:8110", "127.0.0.1"),
                              ("8110", "8100"), ("8110", "8090"), ("8110", "8000"), ("8110", "8080"),
+                             ("127.0.0.1:8111", "0.0.0.0:8111"), ("127.0.0.1:8111", "127.0.0.1"), ("127.0.0.1:8111", "mail.example.org:8111"),
+                             ("8111", "8110"), ("8111", "8100"), ("8111", "8090"), ("8111", "8000"), ("8111", "8080"),
+                             ("pagesListen", "pageslisten"),
                              (#"["access.example.ziti:8729"]"#, "[]"), ("access.example.ziti:8729", "access.example.ziti"),
                              ("access.example.ziti:8729", "Mail.Example.org:443"), ("access.example.ziti:8729", "mail.example.org.:443"),
                              (file, "devices.json"), (file, "\(bench.root.path)/jan/devices.json"),
@@ -319,6 +322,12 @@ struct DeviceTests {
             #expect(throws: ConfigError.self, "\(what) → \(with)") {
                 try bench.config(bench.json(access: good.replacingOccurrences(of: what, with: with)))
             }
+        }
+        #expect(throws: DecodingError.self) {  // as for every other key that is missing
+            try bench.config(bench.json(access: good.replacingOccurrences(of: #""pagesListen": "127.0.0.1:8111", "#, with: "")))
+        }
+        #expect(throws: ConfigError("access: pagesListen needs a port of its own")) {
+            try bench.config(bench.json(access: good.replacingOccurrences(of: "8111", with: "8110")))
         }
         // beside the other state is where it belongs: the backup takes it along
         _ = try bench.config(bench.json(access: good.replacingOccurrences(of: file, with: "\(bench.root.path)/admin/devices.json")))

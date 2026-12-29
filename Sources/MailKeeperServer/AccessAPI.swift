@@ -12,8 +12,9 @@ import MailKeeperKit
 ///     GET    /v1/blobs/{sha256}?from=N        a mail, or a piece of a big one
 ///     POST   /v1/fetch                        fetch this person's accounts now
 ///
-/// The same listener serves the approval page (`DevicePages`); the `Host` header decides. All but
-/// the first call need a device's token. It is looked up on every request, so a revoked device is
+/// The page where a person approves a device is not here but on a listener of its own (`DevicePages`):
+/// this one is reached over the overlay with whatever `Host` and headers the caller likes. All but the
+/// first call need a device's token. It is looked up on every request, so a revoked device is
 /// out at once, and it opens exactly one person's archive: nothing here takes a person as an
 /// argument, and what is not in that archive is answered as if it did not exist.
 public struct AccessAPI: Sendable {
@@ -49,7 +50,8 @@ public struct AccessAPI: Sendable {
     }
 
     let allowedHosts: Set<String>
-    let pages: DevicePages
+    /// Where people approve a device: the name of the sign-in proxy's site.
+    let pageHost: String
     let devices: DeviceStore
     let trigger: RunTrigger
     let statusURL: URL
@@ -58,12 +60,13 @@ public struct AccessAPI: Sendable {
     let strangers = ProbeGate(), pairings = ProbeGate(), fullPool = ProbeGate()
     let log: @Sendable (String) -> Void
 
-    public init(config: ServerConfig, devices: DeviceStore, pages: DevicePages, trigger: RunTrigger,
+    public init(config: ServerConfig, devices: DeviceStore, trigger: RunTrigger,
                 log: @escaping @Sendable (String) -> Void) throws {
         guard let settings = config.access else { throw ConfigError("access: the section is missing") }
+        guard let web = config.mcp?.web else { throw ConfigError("access: needs mcp.web") }
         allowedHosts = Set(settings.allowedHosts.map { $0.lowercased() })
         self.devices = devices
-        self.pages = pages
+        pageHost = web.host.lowercased()
         self.trigger = trigger
         statusURL = URL(fileURLWithPath: config.statusFile)
         feeds = Dictionary(uniqueKeysWithValues: config.people.map { ($0.id, ArchiveFeed(archive: URL(fileURLWithPath: $0.archive))) })
@@ -71,11 +74,9 @@ public struct AccessAPI: Sendable {
     }
 
     public func handle(_ request: HTTPRequest) async -> HTTPResponse {
-        let host = request.header("host")?.lowercased() ?? ""
-        if SignIn.stripPort(host) == pages.signIn.host { return await pages.handle(request) }
         var entry = Entry(), response: HTTPResponse
         do {
-            guard allowedHosts.contains(host) else { throw AdminError(421, "wrong_host", "Host is not one of this API's names") }
+            guard allowedHosts.contains(request.header("host")?.lowercased() ?? "") else { throw AdminError(421, "wrong_host", "Host is not one of this API's names") }
             guard request.header("origin") == nil else { throw AdminError(403, "forbidden", "not for web pages") }
             response = try await route(request, &entry)
         } catch let error as AdminError {
@@ -169,7 +170,7 @@ public struct AccessAPI: Sendable {
         let ask = try AdminAPI.decode(Ask.self, body)
         do {
             let (code, expires) = try await devices.request(name: ask.name, tokenDigest: ask.tokenDigest)
-            return try AdminAPI.json(201, Pairing(code: code, url: "https://\(pages.signIn.host)/geraete?code=\(code)", expires: expires,
+            return try AdminAPI.json(201, Pairing(code: code, url: "https://\(pageHost)/geraete?code=\(code)", expires: expires,
                                                   protocolVersion: ArchiveManifest.currentProtocol))
         } catch DeviceError.invalidName { throw AdminError(422, "invalid", "a device needs a name that can be read") }
         catch DeviceError.invalidDigest { throw AdminError(422, "invalid", "tokenDigest must be the SHA-256 of the token, 64 hex digits") }
