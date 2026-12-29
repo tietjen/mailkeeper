@@ -43,13 +43,15 @@ private struct Bench {
         let webJSON = web ? #", "web": {"listen": "127.0.0.1:8090", "host": "mail.example.org", "proxySecretFile": "/run/a/proxy"}"# : ""
         return """
         {"intervalSeconds": 900, "secretsDirectory": "\(root.path)/mounted", "statusFile": "\(root.path)/status.json",
+         "paperless": {"mode": "dryRun", "ledgerDirectory": "\(root.path)/ledger", "timeZone": "UTC", "extensions": ["pdf"], "minBytes": 0},
          "admin": {"listen": "127.0.0.1:8100", "allowedHosts": ["admin.example.ziti:8728"], "tokenFile": "/run/a/token",
                    "keyFile": "/run/a/key", "stateDirectory": "\(root.path)/admin"},
          "mcp": {"listen": "127.0.0.1:8000", "health": "0.0.0.0:8080", "allowedHosts": ["mcp.example.ziti:8727"], "audience": "mail",
                  "jwksURL": "https://broker.example.org/jwks.json", "users": {"jan": "jan"}, "directTokenFile": "/run/a/direct",
                  "directPerson": "jan", "timeZone": "UTC"\(webJSON)},
          "access": \(access ?? accessJSON),
-         "people": [{"id": "jan", "archive": "\(root.path)/jan", "accounts": []},
+         "people": [{"id": "jan", "archive": "\(root.path)/jan", "accounts": [],
+                     "paperless": {"owner": "admin", "tags": ["jan"]}},
                     {"id": "katja", "archive": "\(root.path)/katja", "accounts": []}]}
         """
     }
@@ -133,6 +135,10 @@ struct DeviceTests {
         let bench = try Bench(), store = try bench.store()
         for i in 0..<10 { _ = try await store.request(name: "Mac", tokenDigest: sha256Hex(Data("\(i)".utf8))) }
         await #expect(throws: DeviceError.tooManyRequests) { try await store.request(name: "Mac", tokenDigest: digest) }
+        // one of the ten asking again takes its own place, not an eleventh
+        let again = try await store.request(name: "Mac again", tokenDigest: sha256Hex(Data("3".utf8)))
+        #expect(await store.pending(code: again.code)?.name == "Mac again")
+        await #expect(throws: DeviceError.tooManyRequests) { try await store.request(name: "Mac", tokenDigest: digest) }
         bench.clock.pass(301)
         _ = try await store.request(name: "Mac", tokenDigest: digest)
     }
@@ -152,6 +158,13 @@ struct DeviceTests {
         let name = try #require(await store.pending(code: request.code)?.name)
         #expect(name.hasPrefix("Mac of jan x") && name.count == 60)
         await #expect(throws: DeviceError.invalidName) { try await store.request(name: " \n\u{202E}", tokenDigest: digest) }
+        // nothing to see in the question "may … read your mail?"
+        for blank in ["\u{200D}", "\u{2060}", " \u{200B}\u{FEFF} ", "\u{FE0F}", "\u{0301}", "\u{E0041}"] {
+            await #expect(throws: DeviceError.invalidName, "\(blank.unicodeScalars.map(\.value))") {
+                try await store.request(name: blank, tokenDigest: digest)
+            }
+        }
+        for seen in ["7", "👩\u{200D}💻", "मैक", "#"] { _ = try await store.request(name: seen, tokenDigest: digest) }
         for bad in ["", "abc", deviceToken, String(repeating: "g", count: 64), digest + "0"] {
             await #expect(throws: DeviceError.invalidDigest) { try await store.request(name: "Mac", tokenDigest: bad) }
         }
@@ -299,6 +312,8 @@ struct DeviceTests {
                              ("access.example.ziti:8729", "Mail.Example.org:443"), ("access.example.ziti:8729", "mail.example.org.:443"),
                              (file, "devices.json"), (file, "\(bench.root.path)/jan/devices.json"),
                              (file, "\(bench.root.path)/admin/secrets/devices.json"), (file, "\(bench.root.path)/admin/managed.json"),
+                             (file, "\(bench.root.path)/mounted/devices.json"), (file, "\(bench.root.path)/mounted"),
+                             (file, "\(bench.root.path)/ledger/devices.json"), (file, "\(bench.root.path)/ledger/jan/devices.json"),
                              (file, "\(bench.root.path)/status.json"), (file, "/run/a/token"), (file, "/run/a/proxy"),
                              (#""listen""#, #""port""#), (#""devicesFile""#, #""devicesfile""#)] {
             #expect(throws: ConfigError.self, "\(what) → \(with)") {

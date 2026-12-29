@@ -50,6 +50,14 @@ public struct AccessSettings: Decodable, Sendable, Equatable {
                 throw ConfigError("access.devicesFile must not lie in admin.stateDirectory/secrets")
             }
         }
+        // One owner per folder, as for admin.stateDirectory.
+        for (what, path) in [("secretsDirectory", config.secretsDirectory)]
+            + (config.paperless.map { [("paperless.ledgerDirectory", $0.ledgerDirectory)] } ?? []) {
+            let folder = ServerConfig.components(path)
+            guard file != folder, !ServerConfig.isInside(file, folder) else {
+                throw ConfigError("access.devicesFile must not lie in \(what)")
+            }
+        }
         // Writing the list must not destroy a token, a key or another state.
         let taken = [config.statusFile] + (config.mcp?.files.map(\.1) ?? [])
             + (config.admin.map { [$0.tokenFile, $0.keyFile, $0.stateDirectory + "/managed.json"] } ?? [])

@@ -81,7 +81,7 @@ public actor DeviceStore {
         // scalars too: one "character" can carry any number of combining marks
         let short = String(String.UnicodeScalarView(line.prefix(60).unicodeScalars.prefix(240)))
             .trimmingCharacters(in: .whitespaces)
-        guard !short.isEmpty else { throw DeviceError.invalidName }
+        guard short.unicodeScalars.contains(where: Self.isVisible) else { throw DeviceError.invalidName }
         guard !approved.contains(where: { $0.tokenDigest == digest }) else { throw DeviceError.alreadyPaired }
         // One open request per token: two could be approved by two people.
         requests = requests.filter { $0.value.tokenDigest != digest }
@@ -164,6 +164,14 @@ public actor DeviceStore {
 
     /// Whole seconds, as the file keeps them: a restart changes nothing.
     private func second(_ date: Date) -> Date { Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down)) }
+
+    /// Leaves something to see on its own: no joiner, filler or lone accent.
+    private static func isVisible(_ c: Unicode.Scalar) -> Bool {
+        switch c.properties.generalCategory {
+        case .format, .control, .nonspacingMark, .enclosingMark, .spacingMark, .spaceSeparator, .lineSeparator, .paragraphSeparator: false
+        default: !c.properties.isDefaultIgnorableCodePoint
+        }
+    }
 
     /// As typed by a person: hyphen, spaces and case do not matter.
     private static func typed(_ code: String) -> String { code.uppercased().filter { $0 != "-" && !$0.isWhitespace } }
