@@ -618,7 +618,7 @@ struct PaperlessUploadConfigTests {
         """
     }
 
-    static let upload = #"{"mode": "upload", "ledgerDirectory": "/data/export", "since": "2026-12-07", "timeZone": "Europe/Berlin", "extensions": ["pdf"], "minBytes": 1024, "upload": {"url": "http://paperless.paperless.svc.cluster.local:8000", "tokenFile": "/run/secrets/paperless/token", "sourceMailField": "Quell-Mail", "sourceMailHost": "mail.dev.paranoidsecurity.de"}}"#
+    static let upload = #"{"mode": "upload", "ledgerDirectory": "/data/export", "since": "2026-12-07", "timeZone": "Europe/Berlin", "extensions": ["pdf"], "minBytes": 1024, "upload": {"url": "http://paperless.paperless.svc.cluster.local:8000", "tokenFile": "/run/secrets/paperless/token", "sourceMailField": "Quell-Mail", "sourceMailHost": "mail.home-server.example.org"}}"#
 
     func load(_ json: String) throws -> ServerConfig {
         let config = try JSONDecoder().decode(ServerConfig.self, from: Data(json.utf8))
@@ -647,18 +647,18 @@ struct PaperlessUploadConfigTests {
         refused(with("http://paperless.paperless.svc.cluster.local:8000", "ftp://paperless"), "http(s) only")
         refused(with("/run/secrets/paperless/token", "token"), "relative token file")
         refused(with("/run/secrets/paperless/token", "/data/jan/token"), "token inside the archive")
-        refused(with(#", "sourceMailHost": "mail.dev.paranoidsecurity.de""#, ""), "field without host")
-        refused(with("mail.dev.paranoidsecurity.de", "Mail.Dev:443"), "host with port or capitals")
+        refused(with(#", "sourceMailHost": "mail.home-server.example.org""#, ""), "field without host")
+        refused(with("mail.home-server.example.org", "Mail.Dev:443"), "host with port or capitals")
         refused(with(#""tokenFile""#, #""maxPerPass": 0, "tokenFile""#), "maxPerPass 0")
         refused(with(#""tokenFile""#, #""tokne": 1, "tokenFile""#), "unknown field")
     }
 
     @Test func theWebViewLinksToPaperlessOnlyWithTheSection() throws {
-        let web = #"{"host": "mail.dev.paranoidsecurity.de", "proxySecretFile": "/run/p", "paperlessURL": "https://paperless.dev.paranoidsecurity.de"}"#
+        let web = #"{"host": "mail.home-server.example.org", "proxySecretFile": "/run/p", "paperlessURL": "https://paperless.home-server.example.org"}"#
         let config = try load(Self.config(Self.upload, web: web))
-        #expect(config.mcp?.web?.paperlessBase == "https://paperless.dev.paranoidsecurity.de")
+        #expect(config.mcp?.web?.paperlessBase == "https://paperless.home-server.example.org")
         #expect(throws: (any Error).self) {
-            try load(Self.config(Self.upload, web: web.replacingOccurrences(of: "https://paperless.dev.paranoidsecurity.de", with: "http://paperless")))
+            try load(Self.config(Self.upload, web: web.replacingOccurrences(of: "https://paperless.home-server.example.org", with: "http://paperless")))
         }
     }
 }

@@ -8,7 +8,7 @@ import Testing
 @testable import MailKeeperMCP
 import MailKeeperServer
 
-let webHost = "mail.dev.paranoidsecurity.de"
+let webHost = "mail.home-server.example.org"
 let pixelPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
 
 /// An HTML mail with an inline image, a remote image, a script, a form and two attachments.
@@ -108,7 +108,7 @@ struct WebViewPaperlessTests {
         #expect(PaperlessLink.shortKey("mid:<x@y>") == ShortLinks.key("mid:<x@y>"))
         // computed outside Swift (bin/paperless-quellmail-backfill.sh in homelab-gitops uses the same rule)
         #expect(PaperlessLink.mail(host: webHost, identity: "mid:<" + String(repeating: "l", count: 150) + "@shop.test>")
-                == "https://mail.dev.paranoidsecurity.de/i/e1eaaf1074056d37a617779dcaaa7803")
+                == "https://mail.home-server.example.org/i/e1eaaf1074056d37a617779dcaaa7803")
     }
 
     @Test func aLongMessageIDGetsAShortLinkThatLeadsToItsMailOnlyForItsOwner() async throws {
@@ -150,10 +150,10 @@ struct WebViewPaperlessTests {
         let archives = try await archive(with: [htmlMail()])
         let pdf = sha256Hex(invoicePDF)
         let view = try webView(archives) { person, sha in
-            person == "jan" && sha == pdf ? "https://paperless.dev.paranoidsecurity.de/documents/500/details" : nil
+            person == "jan" && sha == pdf ? "https://paperless.home-server.example.org/documents/500/details" : nil
         }
         let page = await get(view, MailWebView.path(for: "mid:<h@shop.test>")).text
-        #expect(page.contains(#"<a href="https://paperless.dev.paranoidsecurity.de/documents/500/details" target="_blank" rel="noopener noreferrer">in Paperless</a>"#))
+        #expect(page.contains(#"<a href="https://paperless.home-server.example.org/documents/500/details" target="_blank" rel="noopener noreferrer">in Paperless</a>"#))
         #expect(page.components(separatedBy: "in Paperless").count == 2)  // only the PDF, not seite.html
         let none = try webView(archives) { _, _ in nil }
         #expect(!(await get(none, MailWebView.path(for: "mid:<h@shop.test>")).text.contains("in Paperless")))
@@ -167,7 +167,7 @@ struct WebViewTests {
 
     @Test func pathsAreBase64URLAndRoundTrip() {
         #expect(MailWebView.path(for: "mid:<a@shop.test>") == "/m/bWlkOjxhQHNob3AudGVzdD4")
-        #expect(MailWebView.link(host: webHost, identity: "h:ab12") == "https://mail.dev.paranoidsecurity.de/m/aDphYjEy")
+        #expect(MailWebView.link(host: webHost, identity: "h:ab12") == "https://mail.home-server.example.org/m/aDphYjEy")
         // what proxies mangle (slash, percent, plus, semicolon, dots) never appears in the segment
         let nasty = "mid:<a/b+c%2Fd;e?f#g/../x@ü.test>"
         let segment = String(MailWebView.path(for: nasty).dropFirst(3))
@@ -261,8 +261,8 @@ struct WebViewTests {
         #expect(await get(view, invoice, user: "fremd").status == 403)
         #expect(await get(view, invoice, user: "jan\r\nX: y").status == 401)
         #expect(await get(view, invoice, host: "evil.test").status == 421)
-        #expect(await get(view, invoice, host: "mail.dev.paranoidsecurity.de.evil.test").status == 421)
-        #expect(await get(view, invoice, host: "MAIL.dev.paranoidsecurity.de:443").status == 200)
+        #expect(await get(view, invoice, host: "mail.home-server.example.org.evil.test").status == 421)
+        #expect(await get(view, invoice, host: "MAIL.home-server.example.org:443").status == 200)
         let post = await get(view, invoice, method: "POST")
         #expect(post.status == 405 && post.header("Allow") == "GET")
         #expect(await get(view, "/").status == 200)
@@ -332,7 +332,7 @@ struct WebViewTests {
             return r["structuredContent"]?["card"]?["items"]?.array?.first?["deep_link"]?.string
         }
         #expect(try await link(plain) == "mid:a@shop.test")
-        #expect(try await link(linked) == "https://mail.dev.paranoidsecurity.de/m/bWlkOjxhQHNob3AudGVzdD4")
+        #expect(try await link(linked) == "https://mail.home-server.example.org/m/bWlkOjxhQHNob3AudGVzdD4")
     }
 
     @Test func aRepeatedReferenceCannotMultiplyAnImage() async throws {
