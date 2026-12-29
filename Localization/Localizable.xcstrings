@@ -3622,6 +3622,16 @@
         }
       }
     },
+    "Beim Trennen behältst du die Kopie als eigenes Archiv, sobald sie vollständig ist, oder löschst sie. Gibt es Mails nur noch auf diesem Mac, sagt MailKeeper das vorher.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you disconnect, you either keep the copy as an archive of its own, once it is complete, or delete it. If some mails exist only on this Mac, MailKeeper tells you first."
+          }
+        }
+      }
+    },
     "Beispiel": {
       "localizations": {
         "en": {
@@ -4136,6 +4146,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The relationship register remembers which domains your bank, your school or a merchant really write from. Mail that carries the name but comes from somewhere else is the classic attack."
+          }
+        }
+      }
+    },
+    "Das brauchst du nur, wenn du selbst einen MailKeeper-Server betreibst. Er ruft Postfächer rund um die Uhr ab, auch wenn dieser Mac aus ist, und führt ein Archiv je Person.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You only need this if you run a MailKeeper server yourself. It fetches mailboxes around the clock, even when this Mac is off, and keeps one archive per person."
           }
         }
       }
@@ -5172,6 +5192,16 @@
         }
       }
     },
+    "Die Kopie lässt sich vorerst nur lesen. Löschen, Ablage, Art und Notizen sind deshalb ausgegraut.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For now the copy can only be read. Deleting, filing, category and notes are therefore greyed out."
+          }
+        }
+      }
+    },
     "Die Kopie ließ sich nicht löschen: %@": {
       "localizations": {
         "en": {
@@ -5424,6 +5454,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The “Server” and “Archive only” columns show per group how many mails are still on the server and how many are only in the archive. On the right, the same as a two-coloured bar. The buttons below it are symbols; the tooltip says what they do."
+          }
+        }
+      }
+    },
+    "Die Statusleiste sagt, von wann die Kopie ist und ob Mails fehlen. Nach fehlenden fragt MailKeeper weiter.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The status bar says how current the copy is and whether mails are missing. MailKeeper keeps asking for missing ones."
           }
         }
       }
@@ -5798,6 +5838,16 @@
         }
       }
     },
+    "Eigener MailKeeper-Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Own MailKeeper Server"
+          }
+        }
+      }
+    },
     "Ein Archiv ist ein Ordner auf diesem Mac. Darin liegen die Mails, der Suchindex und die Konten, die in dieses Archiv abrufen. Du kannst mehrere Archive haben – etwa privat und Arbeit –, jedes mit eigenen Konten.": {
       "localizations": {
         "en": {
@@ -5844,6 +5894,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "An account is a mailbox on a mail server. An archive takes any number of them. The sidebar lists each with its folders; “All Folders” shows only that account, “All messages” all of them together. Fetch brings in mail from every account of the archive."
+          }
+        }
+      }
+    },
+    "Ein Konto wird erst geprüft, dann gespeichert: Der Server meldet sich an und nennt die Ordner, und du wählst, welche er abruft. Spam und Papierkorb ruft er nie ab. Passwörter lassen sich setzen, aber nicht auslesen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An account is checked first, then saved: the server signs in and lists the folders, and you choose which ones it fetches. It never fetches spam and trash. Passwords can be set, but not read back."
           }
         }
       }
@@ -9225,6 +9285,16 @@
         }
       }
     },
+    "Mit deinem Server verbunden, zeigt MailKeeper genau ein Archiv: das des Servers, als vollständige Kopie auf diesem Mac. Lesen und Suchen gehen auch ohne Verbindung. Dein bisheriges Archiv bleibt, wie es ist.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected to your server, MailKeeper shows exactly one archive: the server’s, as a full copy on this Mac. Reading and searching also work without a connection. The archive you used before stays as it is."
+          }
+        }
+      }
+    },
     "Mit Google anmelden": {
       "localizations": {
         "en": {
@@ -10954,6 +11024,16 @@
         }
       }
     },
+    "server mailkeeperd eigener token adresse paperless anhänge konto person verbinden trennen ziti": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "server mailkeeperd own token address paperless attachments account person connect disconnect ziti"
+          }
+        }
+      }
+    },
     "Server nicht erreichbar": {
       "localizations": {
         "en": {
@@ -11584,6 +11664,16 @@
         }
       }
     },
+    "Unter Einstellungen › Server richtest du ihn ein. Die Mails auf dem Server zeigt die App nicht.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You set it up in Settings › Server. The app does not show the mails on the server."
+          }
+        }
+      }
+    },
     "Unterbrochener Auftrag: %@ (%lld offen) – fortsetzen …": {
       "localizations": {
         "de": {
@@ -11646,6 +11736,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connect and check"
+          }
+        }
+      }
+    },
+    "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To connect: Settings › Server › “Use the server’s archive”. MailKeeper shows a code. Approve the Mac only if the server’s page shows the same code. It is valid for five minutes."
           }
         }
       }
@@ -13326,6 +13426,16 @@
         }
       }
     },
+    "Ist Paperless auf dem Server eingerichtet, legst du hier auch fest, welche Anhänge er übergibt. Vor dem Sichern siehst du, wie viele Dokumente dazukämen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If Paperless is set up on the server, you also decide here which attachments it hands over. Before you save, you see how many documents would be added."
+          }
+        }
+      }
+    },
     "kein Beleg – nur gleicher Name oder Antwortadresse": {
       "localizations": {
         "en": {
@@ -13886,6 +13996,16 @@
         }
       }
     },
+    "server archiv kopie verbinden code freigeben gerät gesperrt trennen prüfen aufbauen stand fehlt nur lesen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "server archive copy connect code approve device revoked disconnect check rebuild state missing read only"
+          }
+        }
+      }
+    },
     "settings.json des Archivs nicht lesbar – leert nur von Hand, bis du eine Frist wählst": {
       "localizations": {
         "en": {
@@ -14006,6 +14126,16 @@
         }
       }
     },
+    "Wird dieser Mac auf dem Server gesperrt, bekommt die Kopie nichts Neues mehr, bleibt aber lesbar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If this Mac is revoked on the server, the copy gets nothing new, but stays readable."
+          }
+        }
+      }
+    },
     "wird hier noch nicht geleert": {
       "localizations": {
         "en": {
@@ -14102,6 +14232,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "last from %@"
+          }
+        }
+      }
+    },
+    "Zum Einrichten brauchst du seine Adresse und das Token aus seiner Konfiguration. Das Token liegt im Schlüsselbund. „Trennen …“ löscht beides auf diesem Mac; der Server läuft weiter.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To set it up you need its address and the token from its configuration. The token is kept in the keychain. “Disconnect …” deletes both on this Mac; the server keeps running."
           }
         }
       }
@@ -14208,6 +14348,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Change"
+          }
+        }
+      }
+    },
+    "Änderungen gelten ab dem nächsten Abruf; „Jetzt abrufen“ zieht ihn vor. Entfernst du ein Konto, bleiben die archivierten Mails auf dem Server.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes apply from the next fetch; “Fetch Now” brings it forward. If you remove an account, the archived mails stay on the server."
           }
         }
       }
@@ -14442,6 +14592,16 @@
         }
       }
     },
+    "„Kopie prüfen“ liest jede Mail noch einmal und lädt beschädigte neu. „Kopie neu aufbauen“ baut nur Listen und Suche neu auf.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Check the copy” reads every mail again and reloads damaged ones. “Rebuild the copy” only rebuilds the lists and the search."
+          }
+        }
+      }
+    },
     "„date:“ braucht einen Zeitraum (2024, 2024-03, 17.3.2024) — für „vor 30 Tagen“ before:30d.": {
       "localizations": {
         "en": {
@@ -14562,12 +14722,12 @@
         }
       }
     },
-    "• ⌘⌫ aus dem Archiv löschen · ⇧⌘E Auswahl exportieren": {
+    "• ⌘⌫ aus dem Archiv löschen · ⌥⌘⌫ komplett entfernen · ⇧⌘E Auswahl exportieren": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "• ⌘⌫ delete from the archive · ⇧⌘E export the selection"
+            "value": "• ⌘⌫ delete from the archive · ⌥⌘⌫ remove completely · ⇧⌘E export the selection"
           }
         }
       }

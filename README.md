@@ -51,8 +51,11 @@ docker run --rm -v "$PWD":/src -w /src swift:6.4-noble \
 
 `mailkeeperd` is the server built on it: it fetches the configured mailboxes into one archive per
 person, over and over, and only reads from mail servers ([ADR-0015](docs/adr/0015-mailkeeperd.md)).
-It can decide which attachments would go to Paperless and write that down per person, without
-uploading anything yet ([ADR-0016](docs/adr/0016-paperless-dry-run.md)).
+It can hand attachments over to Paperless by rules, first as a dry run that only writes down what would
+go ([ADR-0016](docs/adr/0016-paperless-dry-run.md), [ADR-0019](docs/adr/0019-paperless-upload.md)).
+The app sets it up through an admin API ([ADR-0020](docs/adr/0020-admin-api.md)). Keeping a read-only copy
+of a person's archive on their Mac works in the development build so far
+([ADR-0022](docs/adr/0022-server-archive-copy.md)).
 Next to it, `mailkeeper-mcp` makes the archives readable as an MCP connector — search, a mail,
 its conversation, its attachments, correspondents, summaries — each person only their own, for
 Kastelain and Claude ([ADR-0017](docs/adr/0017-mailkeeper-mcp.md)).
