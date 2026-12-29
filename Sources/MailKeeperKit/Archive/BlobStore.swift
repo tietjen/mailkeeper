@@ -15,6 +15,8 @@ public enum ArchiveError: Error, CustomStringConvertible, Sendable {
     case layoutMismatch(path: String)
     /// Input the archive refuses (a message for the user, German like the UI).
     case invalid(String)
+    /// A decision or a mail for the copy of a server's archive (`copy.json`).
+    case copyIsReadOnly
 
     public var description: String {
         switch self {
@@ -25,6 +27,7 @@ public enum ArchiveError: Error, CustomStringConvertible, Sendable {
         case .unsupportedFormat(let v): String(localized: "archive format \(v) is newer than this version supports")
         case .layoutMismatch(let path): String(localized: "Die Formatangabe in archive.json passt nicht zu den Ordnern unter blobs/ (\(path)). MailKeeper öffnet das Archiv nicht, damit keine Mail als fehlend gilt. Stelle die ursprüngliche archive.json wieder her, etwa aus dem Backup.")
         case .invalid(let message): message
+        case .copyIsReadOnly: String(localized: "Dieses Archiv ist die Kopie eines Server-Archivs. Ändern lässt es sich nur auf dem Server.")
         }
     }
 }
@@ -130,6 +133,27 @@ public struct BlobStore: Sendable {
 
     public func contains(_ sha: String) -> Bool {
         FileManager.default.fileExists(atPath: url(for: sha).path)
+    }
+
+    /// Where a copy keeps a damaged mail until a good one is here (`setDamagedAside`).
+    func damagedURL(for sha: String) -> URL { url(for: sha).appendingPathExtension("damaged") }
+
+    /// Whether anything of this mail is here, even damaged.
+    func hasAnything(of sha: String) -> Bool { contains(sha) || FileManager.default.fileExists(atPath: damagedURL(for: sha).path) }
+
+    /// Out of the way, or its presence would keep the mail from being loaded again. Not deleted: if the
+    /// server cannot deliver the mail, this is all there is of it.
+    func setDamagedAside(_ sha: String) { rename(url(for: sha).path, damagedURL(for: sha).path) }
+
+    enum Condition { case whole, damaged, gone, unreadable }
+
+    /// Damaged is only what was read to its end and is something else. A disk that does not answer, too
+    /// many open files or a missing permission say nothing about the mail.
+    func condition(of sha: String) -> Condition {
+        do { return try verify(sha) ? .whole : .damaged } catch {
+            var st = stat()
+            return lstat(url(for: sha).path, &st) != 0 && errno == ENOENT ? .gone : .unreadable
+        }
     }
 
     /// Stores `data` unless an identical blob exists. The blob is visible under its final name

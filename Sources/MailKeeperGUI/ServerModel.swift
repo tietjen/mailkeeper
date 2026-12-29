@@ -40,11 +40,8 @@ final class ServerModel {
 
     /// Tries the server first; address and token are kept only when it answers.
     func connect(_ text: String, token: String) async throws {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines), token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let typed = URL(string: text), let base = AdminClient.base(typed) else {
-            throw Problem(String(localized: "Die Adresse muss so aussehen: http://server.example.ziti:8728"))
-        }
-        if let problem = AIConfig.transportProblem(base) { throw Problem(problem) }
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = try Self.address(text, example: "http://server.example.ziti:8728")
         guard let client = AdminClient(address: base, token: token) else {
             throw Problem(String(localized: "Das Token ist leer oder enthält unerlaubte Zeichen."))
         }
@@ -62,6 +59,15 @@ final class ServerModel {
         address = base
         problem = nil
         defaults.set(base.absoluteString, forKey: Self.addressKey)
+    }
+
+    /// Host and port as typed, if a token may go there.
+    static func address(_ text: String, example: String) throws -> URL {
+        guard let typed = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let base = AdminClient.base(typed) else {
+            throw Problem(String(localized: "Die Adresse muss so aussehen: \(example)"))
+        }
+        if let problem = AIConfig.transportProblem(base) { throw Problem(problem) }
+        return base
     }
 
     /// Forgets address and token on this Mac. The server goes on as it is.
@@ -153,7 +159,7 @@ final class ServerModel {
 
     // MARK: Helpers
 
-    private static var changedElsewhere: Problem {
+    private nonisolated static var changedElsewhere: Problem {
         Problem(String(localized: "Das wurde inzwischen an anderer Stelle geändert. Der neue Stand ist geladen – bitte die Eingabe verwerfen und noch einmal ansehen."))
     }
 
@@ -179,7 +185,7 @@ final class ServerModel {
 
     /// The API's codes in the user's language. What it says about a wrong value stays as it is:
     /// it names the field.
-    static func explain(_ error: any Error) -> Problem {
+    nonisolated static func explain(_ error: any Error) -> Problem {
         switch error {
         case let known as Problem: return known
         case AdminClient.Failure.unreachable(let why):

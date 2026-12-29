@@ -43,7 +43,7 @@ struct RelationSettings: View {
             case .rejected: rejectedTable
             }
             HStack {
-                Button("Neue Beziehung …") { draft = RelationDraft() }
+                Button("Neue Beziehung …") { draft = RelationDraft() }.decides(model)
                 Spacer()
                 Button("Vorschläge neu berechnen") { model.reloadRelations() }.disabled(model.loadingRelations)
             }
@@ -57,13 +57,15 @@ struct RelationSettings: View {
                         Text(item.subject.dropFirst("public:".count))
                         Button { Task { message = await model.forgetMemory([item.id]) } } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.borderless).foregroundStyle(.secondary)
+                            .decides(model)
                     }
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Capsule().fill(Color.secondary.opacity(0.12)))
                 }
                 TextField("kontakt@deine-webseite.de", text: $newPublic).frame(maxWidth: 220)
                     .onSubmit(addPublic)
-                Button("Hinzufügen", action: addPublic).disabled(newPublic.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .decides(model)
+                Button("Hinzufügen", action: addPublic).disabled(newPublic.trimmingCharacters(in: .whitespaces).isEmpty).decides(model)
             }
             if let message { Text(DisplayText.safe(message)).font(.callout).foregroundStyle(.secondary) }
         }
@@ -89,16 +91,17 @@ struct RelationSettings: View {
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if ids.count == 1, let r = confirmed.first(where: { $0.id == ids.first }) {
-                Button("Bearbeiten …") { draft = RelationDraft(r) }
+                Button("Bearbeiten …") { draft = RelationDraft(r) }.decides(model)
                 if !r.ended {
                     Button("Beziehung beendet") {
                         Task { message = await model.saveRelation(id: r.id, name: r.name, domains: r.domains, since: r.since, until: .now) }
                     }
+                    .decides(model)
                 }
-                Button("Vergessen") { Task { message = await model.forgetRelation(r.id) } }
+                Button("Vergessen") { Task { message = await model.forgetRelation(r.id) } }.decides(model)
             }
         } primaryAction: { ids in
-            if ids.count == 1, let r = confirmed.first(where: { $0.id == ids.first }) { draft = RelationDraft(r) }
+            if !model.isServerCopy, ids.count == 1, let r = confirmed.first(where: { $0.id == ids.first }) { draft = RelationDraft(r) }
         }
     }
 
@@ -113,8 +116,8 @@ struct RelationSettings: View {
             .width(80)
             TableColumn("") { s in
                 HStack(spacing: 4) {
-                    Button("Bestätigen") { draft = RelationDraft(s) }.controlSize(.small)
-                    Button("Ablehnen") { Task { message = await model.rejectRelation(s) } }.controlSize(.small)
+                    Button("Bestätigen") { draft = RelationDraft(s) }.controlSize(.small).decides(model)
+                    Button("Ablehnen") { Task { message = await model.rejectRelation(s) } }.controlSize(.small).decides(model)
                 }
             }
             .width(170)
@@ -125,7 +128,7 @@ struct RelationSettings: View {
         Table(rejected) {
             TableColumn("Name") { r in Text(DisplayText.safe(r.name)).foregroundStyle(.secondary) }
             TableColumn("Domains") { r in Text(r.domains.joined(separator: ", ")).foregroundStyle(.secondary) }
-            TableColumn("") { r in Button("Doch bestätigen …") { draft = RelationDraft(r) }.controlSize(.small) }.width(140)
+            TableColumn("") { r in Button("Doch bestätigen …") { draft = RelationDraft(r) }.controlSize(.small).decides(model) }.width(140)
         }
     }
 }

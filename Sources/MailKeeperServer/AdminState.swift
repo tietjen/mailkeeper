@@ -380,26 +380,64 @@ public struct AdminSnapshot: Codable, Sendable, Equatable {
     public var export: Export?
 }
 
+/// Which run is due: everyone's in its interval, or before that the one a person asked for. A
+/// person who keeps asking does not move the full run, so the others are fetched as ever.
+public struct RunSchedule: Sendable {
+    public enum Run: Sendable, Equatable { case all, only(Set<String>), wait(Duration) }
+
+    let interval: Duration
+    private var started = false
+    /// Nil while a full run is on its way: the interval counts from its end.
+    private var due: ContinuousClock.Instant?
+
+    public init(interval: Duration) { self.interval = interval }
+
+    /// Asked again after every run and every pause. `requested`: as `RunTrigger.takeRequest` gives it.
+    public mutating func next(now: ContinuousClock.Instant, requested: Set<String>?) -> Run {
+        if started, due == nil { due = now + interval }
+        guard let due, let requested, now < due else {
+            started = true
+            self.due = nil
+            return .all
+        }
+        return requested.isEmpty ? .wait(due - now) : .only(requested)
+    }
+}
+
 /// The pause between two runs, which "fetch now" ends early. A request during a run counts for
 /// the pause after it: the run under way may already be past the account that was changed.
 public actor RunTrigger {
     private var requested = false
+    /// Whose accounts were asked for since `takeRequest`; nil: everyone's.
+    private var people: Set<String>? = []
     private var waiter: CheckedContinuation<Void, Never>?
     private var round = 0
 
     /// Between the end of a run and the next one at least this: a button pressed again and again
-    /// must not sign in at every mail server without a break.
+    /// must not sign in at every mail server without a break. (Less only if the pause itself is
+    /// shorter: a full run that is due does not wait for a person's.)
     let minimum: Duration
 
     public init(minimum: Duration = .seconds(60)) { self.minimum = minimum }
 
-    public func request() {
+    /// `person` nil: everyone.
+    public func request(person: String? = nil) {
+        if let person { people?.insert(person) } else { people = nil }
         if let waiter {
             self.waiter = nil
             waiter.resume()
         } else {
             requested = true
         }
+    }
+
+    /// Who was asked for since the last call; nil: everyone, empty: nobody.
+    public func takeRequest() -> Set<String>? {
+        defer {
+            people = []
+            requested = false
+        }
+        return people
     }
 
     /// One caller only: the loop.

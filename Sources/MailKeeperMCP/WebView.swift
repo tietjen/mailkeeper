@@ -1,11 +1,7 @@
 import Foundation
 import MailKeeperHTTP
-#if canImport(CryptoKit)
-import CryptoKit
-#else
-import Crypto
-#endif
 import MailKeeperKit
+import MailKeeperServer
 
 /// The web view of one mail (ADR-0018): the clickable target of links from Paperless and
 /// Kastelain. Read-only, like the connector, and on loopback only, behind an oauth2-proxy
@@ -34,12 +30,9 @@ public struct MailWebView: Sendable {
     static let textCap = 1 << 20
 
     let archives: ArchiveAccess
-    let users: [String: String]
-    let host: String
-    let userHeader: String
+    let signIn: SignIn
     let timeZone: TimeZone
     let log: @Sendable (String) -> Void
-    let proxySecretDigest: [UInt8]
     /// Person and SHA-256 of an attachment → the address of its Paperless document, if any (ADR-0019).
     let paperlessLink: (@Sendable (String, String) -> String?)?
     let shortLinks: ShortLinks
@@ -50,14 +43,9 @@ public struct MailWebView: Sendable {
     public init(archives: ArchiveAccess, users: [String: String], host: String,
                 userHeader: String = "X-Forwarded-Preferred-Username", proxySecret: String, timeZone: TimeZone,
                 log: @escaping @Sendable (String) -> Void, paperlessLink: (@Sendable (String, String) -> String?)? = nil) throws {
-        guard proxySecret.count >= 32, !proxySecret.contains(where: { $0.isWhitespace || $0 == ":" }) else {
-            throw Refusal("misconfigured", "the proxy secret must be at least 32 characters, without spaces or colons")
-        }
-        self.proxySecretDigest = Array(SHA256.hash(data: Data(proxySecret.utf8)))
+        do { signIn = try SignIn(host: host, userHeader: userHeader, users: users, proxySecret: proxySecret) }
+        catch let error as ConfigError { throw Refusal("misconfigured", error.description) }
         self.archives = archives
-        self.users = users
-        self.host = host.lowercased()
-        self.userHeader = userHeader.lowercased()
         self.timeZone = timeZone
         self.log = log
         self.paperlessLink = paperlessLink
@@ -105,7 +93,7 @@ public struct MailWebView: Sendable {
 
     public func handle(_ request: HTTPRequest) async -> HTTPResponse {
         let started = ContinuousClock.now
-        var entry = WebLogEntry(action: "-", user: request.header(userHeader))
+        var entry = WebLogEntry(action: "-", user: request.header(signIn.userHeader))
         let response = await route(request, &entry)
         entry.ms = Int((ContinuousClock.now - started) / .milliseconds(1))
         entry.status = response.status
@@ -114,31 +102,15 @@ public struct MailWebView: Sendable {
     }
 
     private func route(_ request: HTTPRequest, _ entry: inout WebLogEntry) async -> HTTPResponse {
-        // DNS rebinding and stray traffic: only the public name (the proxy passes the Host on)
-        guard let rawHost = request.header("host")?.lowercased(), Self.stripPort(rawHost) == host else {
-            entry.result = "bad_host"
-            return page(421, title: "Falscher Host", message: "Diese Adresse wird hier nicht bedient.")
-        }
+        do { try signIn.checkHost(request) } catch { return refused(error, &entry) }
         guard request.method == "GET" else {
             entry.result = "method"
             var r = page(405, title: "Nicht erlaubt", message: "Hier wird nur gelesen.")
             r.headers.append(("Allow", "GET"))
             return r
         }
-        // the proxy, not a neighbour on the pod's loopback: before any header is believed
-        guard proxyAuthorized(request.header("authorization")) else {
-            entry.result = "proxy_secret"
-            return page(401, title: "Nicht angemeldet", message: "Die Anmeldung fehlt.")
-        }
-        // The proxy always sets the header; without it (or with a name we do not know) nobody is let in.
-        guard let user = request.header(userHeader), user.range(of: #"^[A-Za-z0-9._-]{1,64}$"#, options: .regularExpression) != nil else {
-            entry.result = "missing_user"
-            return page(401, title: "Nicht angemeldet", message: "Die Anmeldung fehlt.")
-        }
-        guard let person = users[user] else {
-            entry.result = "unknown_user"
-            return page(403, title: "Kein Archiv", message: "Für dein Konto gibt es hier kein Mail-Archiv.")
-        }
+        let user: String, person: String
+        do { (user, person) = try signIn.person(request) } catch { return refused(error, &entry) }
         let (path, query) = Self.split(request.path)
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         // "", "m", <identity>[, "a", <n>]
@@ -199,23 +171,9 @@ public struct MailWebView: Sendable {
         }
     }
 
-    /// `Basic base64(<user>:<secret>)`; only the secret counts (the user part is the proxy's).
-    func proxyAuthorized(_ authorization: String?) -> Bool {
-        guard let authorization, authorization.count < 4_096 else { return false }
-        let parts = authorization.split(separator: " ", maxSplits: 1)
-        guard parts.count == 2, parts[0].lowercased() == "basic",
-              let decoded = Data(base64Encoded: String(parts[1]).trimmingCharacters(in: .whitespaces)),
-              let colon = decoded.lastIndex(of: UInt8(ascii: ":")) else { return false }  // the secret has none
-        let got = Array(SHA256.hash(data: decoded[decoded.index(after: colon)...]))
-        var diff: UInt8 = 0
-        for (a, b) in zip(got, proxySecretDigest) { diff |= a ^ b }
-        return diff == 0
-    }
-
-    static func stripPort(_ host: String) -> String {
-        if host.hasPrefix("[") { return host }
-        guard let colon = host.lastIndex(of: ":") else { return host }
-        return String(host[..<colon])
+    private func refused(_ failure: SignIn.Failure, _ entry: inout WebLogEntry) -> HTTPResponse {
+        entry.result = failure.reason
+        return page(failure.status, title: failure.title, message: failure.message)
     }
 
     static func split(_ uri: String) -> (path: String, query: String) {
@@ -250,8 +208,8 @@ public struct MailWebView: Sendable {
         if let d = mail.detail.summary.date { rows.append(("Datum", f.minute(d))) }
         rows.append(("Ablage", mail.detail.filed.map { "\($0.account)/\($0.mailbox)" }.joined(separator: ", ")))
 
-        var html = "<header><h1>\(Self.escape(subject))</h1><dl>"
-        for (k, v) in rows { html += "<dt>\(k)</dt><dd>\(Self.escape(v))</dd>" }
+        var html = "<header><h1>\(HTMLText.escape(subject))</h1><dl>"
+        for (k, v) in rows { html += "<dt>\(k)</dt><dd>\(HTMLText.escape(v))</dd>" }
         html += "</dl></header>"
 
         let base = Self.path(for: identity)
@@ -265,12 +223,12 @@ public struct MailWebView: Sendable {
             for (i, a) in listed {
                 let name = AttachmentSafety.sanitizedFilename(a.filename, mimeType: a.mimeType)
                 let risky = AttachmentSafety.isRisky(filename: name, mimeType: a.mimeType)
-                html += "<li><a href=\"\(base)/a/\(i)\" download>\(Self.escape(name))</a> <span>\(Self.escape(f.size(a.size))) · \(Self.escape(a.mimeType))"
+                html += "<li><a href=\"\(base)/a/\(i)\" download>\(HTMLText.escape(name))</a> <span>\(HTMLText.escape(f.size(a.size))) · \(HTMLText.escape(a.mimeType))"
                     + (a.isInline ? " · Bild aus dem Text" : "") + "</span>"
                 // inline pictures never go to Paperless — not worth decoding and hashing them
                 if let paperlessLink, !a.isInline, let data = p.data(of: a), let link = paperlessLink(person, sha256Hex(data)) {
                     // the address comes from the configuration and a number — no mail content in it
-                    html += " · <a href=\"\(Self.escape(link))\" target=\"_blank\" rel=\"noopener noreferrer\">in Paperless</a>"
+                    html += " · <a href=\"\(HTMLText.escape(link))\" target=\"_blank\" rel=\"noopener noreferrer\">in Paperless</a>"
                 }
                 if risky { html += " <strong class=\"warn\">Vorsicht: aktiver Inhalt — nur öffnen, wenn du die Mail erwartet hast</strong>" }
                 html += "</li>"
@@ -280,11 +238,11 @@ public struct MailWebView: Sendable {
 
         if let framed {
             html += "<nav><a href=\"\(base)?ansicht=text\">Als Text anzeigen</a> · Bilder und Inhalte aus dem Netz sind gesperrt.</nav>"
-            html += "<iframe title=\"Inhalt der Mail\" sandbox=\"allow-popups allow-popups-to-escape-sandbox\" referrerpolicy=\"no-referrer\" srcdoc=\"\(Self.escape(framed.document))\"></iframe>"
+            html += "<iframe title=\"Inhalt der Mail\" sandbox=\"allow-popups allow-popups-to-escape-sandbox\" referrerpolicy=\"no-referrer\" srcdoc=\"\(HTMLText.escape(framed.document))\"></iframe>"
         } else {
             if p.html != nil, usable != nil { html += "<nav><a href=\"\(base)\">Mit Formatierung anzeigen</a></nav>" }
             if p.html != nil, usable == nil { html += "<nav>Die Formatierung ist zu groß zum Anzeigen; hier steht der Text.</nav>" }
-            html += "<pre>\(Self.escape(p.text))</pre>"
+            html += "<pre>\(HTMLText.escape(p.text))</pre>"
             if p.text.utf8.count >= Self.textCap { html += "<p class=\"note\">Der Text ist hier gekürzt.</p>" }
         }
         return document(200, title: subject, body: html)
@@ -377,7 +335,7 @@ public struct MailWebView: Sendable {
     }
 
     func home(user: String) -> HTTPResponse {
-        document(200, title: "Mail-Archiv", body: "<header><h1>Mail-Archiv</h1></header><p>Angemeldet als \(Self.escape(user)). "
+        document(200, title: "Mail-Archiv", body: "<header><h1>Mail-Archiv</h1></header><p>Angemeldet als \(HTMLText.escape(user)). "
                  + "Links auf einzelne Mails kommen aus Paperless und Kastelain; eine Suche gibt es hier nicht.</p>"
                  + "<p><a href=\"/oauth2/sign_out\">Abmelden</a></p>")
     }
@@ -387,7 +345,7 @@ public struct MailWebView: Sendable {
     }
 
     func page(_ status: Int, title: String, message: String) -> HTTPResponse {
-        document(status, title: title, body: "<header><h1>\(Self.escape(title))</h1></header><p>\(Self.escape(message))</p>")
+        document(status, title: title, body: "<header><h1>\(HTMLText.escape(title))</h1></header><p>\(HTMLText.escape(message))</p>")
     }
 
     /// The page around everything: nothing from the network, no scripts, no framing, no forms.
@@ -398,7 +356,7 @@ public struct MailWebView: Sendable {
     func document(_ status: Int, title: String, body: String) -> HTTPResponse {
         let html = "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">"
             + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\">"
-            + "<title>\(Self.escape(title))</title><style>\(Self.style)</style></head><body>\(body)</body></html>"
+            + "<title>\(HTMLText.escape(title))</title><style>\(Self.style)</style></head><body>\(body)</body></html>"
         return HTTPResponse(status: status, headers: [
             ("Content-Type", "text/html; charset=utf-8"),
             ("Content-Security-Policy", Self.csp),
@@ -421,23 +379,6 @@ public struct MailWebView: Sendable {
     nav{margin:12px 0;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;border-top:1px solid var(--line);padding-top:12px}
     iframe{width:100%;height:75vh;border:1px solid var(--line);border-radius:6px;background:#fff}.note{color:var(--muted)}
     """
-
-    /// Text for HTML: element content and double-quoted attributes.
-    static func escape(_ s: String) -> String {
-        var out = ""
-        out.reserveCapacity(s.utf8.count)
-        for ch in s.unicodeScalars {
-            switch ch {
-            case "&": out += "&amp;"
-            case "<": out += "&lt;"
-            case ">": out += "&gt;"
-            case "\"": out += "&quot;"
-            case "'": out += "&#39;"
-            default: out.unicodeScalars.append(ch)
-            }
-        }
-        return out
-    }
 }
 
 /// One line per request, like the connector's (ADR-0017 §7): no subject, address or path —

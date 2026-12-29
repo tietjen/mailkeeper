@@ -42,6 +42,7 @@ an app password for a family member would have been a commit. MailKeeper.app is 
    its password along; removing it deletes the password, at the latest with the next start. Honest limit: whoever runs code in the container has key and files.
 7. **Setting up is not reading.** No call returns mail, subjects or addresses of correspondents. The
    folder list and error texts name folders; that much is needed to choose them.
+   Reading has an interface and tokens of its own (ADR-0022); this API only lists and revokes the devices.
 8. **An account id keeps its mailbox.** The id is a folder in the archive's journal. With history
    there, another user name or kind under it is refused, also after removing the account; host and
    port may change.

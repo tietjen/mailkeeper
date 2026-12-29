@@ -276,7 +276,7 @@ struct GroupDetailView: View {
                 } else if unsubscribing {
                     ProgressView().controlSize(.small).help("Melde ab …")  // the click's visible answer
                 } else {
-                    iconButton(String(localized: "Abmelden …"), "bell.slash", help: UnsubscribeRow.how(assessment)) {
+                    iconButton(String(localized: "Abmelden …"), "bell.slash", help: UnsubscribeRow.how(assessment), decides: true) {
                         confirmingUnsubscribe = true
                     }
                 }
@@ -291,10 +291,11 @@ struct GroupDetailView: View {
             }
             .labelStyle(.iconOnly)
             .fixedSize()
-            .disabled(model.actionRunning)
-            .help(Self.tooltip(String(localized: "Aufräumen …"), String(localized: "Alle Mails dieser Gruppe – mit Plan und Rückfrage")))
+            .disabled(model.actionRunning || model.isServerCopy)
+            .help(Self.tooltip(String(localized: "Aufräumen …"), model.isServerCopy ? ServerArchiveModel.notYet
+                               : String(localized: "Alle Mails dieser Gruppe – mit Plan und Rückfrage")))
             iconButton(String(localized: "Regel …"), "list.bullet.rectangle",
-                       help: String(localized: "Für diese Gruppe künftig: Art festlegen, nach Tagen vom Server löschen oder in den Spam-Ordner")) {
+                       help: String(localized: "Für diese Gruppe künftig: Art festlegen, nach Tagen vom Server löschen oder in den Spam-Ordner"), decides: true) {
                 ruleDraft = RuleDraft(query: group.query, name: group.name ?? group.key)
             }
         }
@@ -302,12 +303,13 @@ struct GroupDetailView: View {
     }
 
     /// `.help` outside `.disabled`: a tooltip inside a disabled view does not show.
-    private func iconButton(_ title: String, _ icon: String, help: String? = nil, disabled: Bool = false,
+    private func iconButton(_ title: String, _ icon: String, help: String? = nil, disabled: Bool = false, decides: Bool = false,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: icon) }
+        let isLater = decides && model.isServerCopy
+        return Button(action: action) { Label(title, systemImage: icon) }
             .labelStyle(.iconOnly)
-            .disabled(disabled)
-            .help(Self.tooltip(title, help))
+            .disabled(disabled || isLater)
+            .help(Self.tooltip(title, isLater ? ServerArchiveModel.notYet : help))
     }
 
     /// The button's words, the explanation (if any) on the next line.
@@ -372,7 +374,7 @@ struct CleanupOverviewView: View {
                             Text("\(model.ruleReady[r.id] ?? 0) Mails bereit · \(r.action.label)").foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Ausführen …") { model.runRule(r) }.controlSize(.small).disabled(model.actionRunning)
+                        Button("Ausführen …") { model.runRule(r) }.controlSize(.small).disabled(model.actionRunning).decides(model)
                     }
                     .padding(10)
                     .background(RoundedRectangle(cornerRadius: 8).stroke(.separator))
@@ -412,11 +414,11 @@ struct CleanupOverviewView: View {
                 if s.group != nil { Button("Zur Gruppe") { model.openSuggestionGroup(s) }.help("Details und Abmelden") }
                 if s.onServer > 0 {
                     Button("Vom Server löschen …") { model.planSuggestion(s, .serverDelete) }
-                        .help("\(s.onServer) Mails in den Papierkorb ihres Servers – das Archiv behält sie; vorher kommt die Übersicht")
+                        .decides(model, help: "\(s.onServer) Mails in den Papierkorb ihres Servers – das Archiv behält sie; vorher kommt die Übersicht")
                 }
                 if s.archiveOnly > 0 {
                     Button("Aus dem Archiv löschen …") { model.planSuggestion(s, .archiveDelete) }
-                        .help("\(s.archiveOnly) Mails, die auf keinem Server mehr liegen, in den Papierkorb des Archivs; vorher kommt die Übersicht")
+                        .decides(model, help: "\(s.archiveOnly) Mails, die auf keinem Server mehr liegen, in den Papierkorb des Archivs; vorher kommt die Übersicht")
                 }
             }
             .controlSize(.small)

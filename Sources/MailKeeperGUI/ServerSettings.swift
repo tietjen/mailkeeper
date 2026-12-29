@@ -6,10 +6,11 @@ import SwiftUI
 /// to Paperless, and how the last fetch went (ADR-0020). Mail itself is not shown here.
 struct ServerSettings: View {
     let server: ServerModel
+    let archive: ServerArchiveModel
 
     var body: some View {
         Group {
-            if server.address == nil { ServerConnectForm(server: server) } else { ServerOverview(server: server) }
+            if server.address == nil { ServerConnectForm(server: server, archive: archive) } else { ServerOverview(server: server, archive: archive) }
         }
         .frame(width: 640, height: 620)
     }
@@ -17,6 +18,7 @@ struct ServerSettings: View {
 
 private struct ServerConnectForm: View {
     let server: ServerModel
+    let archive: ServerArchiveModel
     @State private var address = ""
     @State private var token = ""
     @State private var working = false
@@ -24,6 +26,7 @@ private struct ServerConnectForm: View {
 
     var body: some View {
         Form {
+            if archive.isAvailable { ServerArchiveSection(archive: archive) }
             Section("Mit einem MailKeeper-Server verbinden") {
                 TextField("Adresse", text: $address, prompt: Text(verbatim: "http://server.example.ziti:8728"))
                 SecureField("Token", text: $token, prompt: Text("aus der Konfiguration des Servers"))
@@ -60,6 +63,7 @@ private struct ServerOverview: View {
     }
 
     let server: ServerModel
+    let archive: ServerArchiveModel
     @State private var editing: Editing?
     @State private var removing: Editing?
     @State private var disconnecting = false
@@ -68,6 +72,7 @@ private struct ServerOverview: View {
 
     var body: some View {
         Form {
+            if archive.isAvailable { ServerArchiveSection(archive: archive) }
             Section {
                 LabeledContent("Adresse") { Text(server.address?.absoluteString ?? "").textSelection(.enabled) }
                 if let updated = server.snapshot?.statusUpdated {
@@ -87,6 +92,8 @@ private struct ServerOverview: View {
                     }
                     .disabled(server.snapshot == nil)
                 }
+            } header: {
+                if archive.isAvailable { Text("Server verwalten") }  // two addresses on one page
             }
             if let snapshot = server.snapshot {
                 ForEach(snapshot.people, id: \.id) { person in accounts(person) }

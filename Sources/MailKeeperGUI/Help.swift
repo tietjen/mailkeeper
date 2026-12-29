@@ -34,7 +34,30 @@ enum HelpBook {
     /// whose handbook link does not answer, so no customer ever meets the 404.
     static let handbook = URL(string: "https://github.com/tietjen/mailkeeper/tree/main/docs/handbuch")!
 
-    static let chapters: [HelpChapter] = [
+    static let chapters = chapters(serverArchive: ServerArchiveModel.isAvailable(bundleID: Bundle.main.bundleIdentifier))
+
+    /// Only where the app can show a server's archive at all (ADR-0022): help for something that is
+    /// not there would send people looking for it.
+    private static var serverCopy: HelpChapter {
+        HelpChapter(
+            id: "server-kopie", title: String(localized: "Archiv vom Server"), symbol: "externaldrive.connected.to.line.below",
+            paragraphs: [
+                String(localized: "Mit deinem Server verbunden, zeigt MailKeeper genau ein Archiv: das des Servers, als vollständige Kopie auf diesem Mac. Lesen und Suchen gehen auch ohne Verbindung. Dein bisheriges Archiv bleibt, wie es ist."),
+                String(localized: "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten."),
+                String(localized: "Die Kopie lässt sich vorerst nur lesen. Löschen, Ablage, Art und Notizen sind deshalb ausgegraut."),
+                String(localized: "Die Statusleiste sagt, von wann die Kopie ist und ob Mails fehlen. Nach fehlenden fragt MailKeeper weiter."),
+                String(localized: "„Kopie prüfen“ liest jede Mail noch einmal und lädt beschädigte neu. „Kopie neu aufbauen“ baut nur Listen und Suche neu auf."),
+                String(localized: "Beim Trennen behältst du die Kopie als eigenes Archiv, sobald sie vollständig ist, oder löschst sie. Gibt es Mails nur noch auf diesem Mac, sagt MailKeeper das vorher."),
+                String(localized: "Wird dieser Mac auf dem Server gesperrt, bekommt die Kopie nichts Neues mehr, bleibt aber lesbar."),
+            ],
+            keywords: String(localized: "server archiv kopie verbinden code freigeben gerät gesperrt trennen prüfen aufbauen stand fehlt nur lesen"))
+    }
+
+    static func chapters(serverArchive: Bool) -> [HelpChapter] {
+        everywhere(serverArchive: serverArchive).flatMap { serverArchive && $0.id == "eigener-server" ? [$0, serverCopy] : [$0] }
+    }
+
+    private static func everywhere(serverArchive: Bool) -> [HelpChapter] { [
         HelpChapter(
             id: "ueberblick", title: String(localized: "Überblick"), symbol: "sparkles",
             paragraphs: [
@@ -131,6 +154,19 @@ enum HelpBook {
             ],
             keywords: String(localized: "ki ai modell endpunkt ollama lm studio litellm apple intelligence datenschutz prompt zaun embeddings")),
         HelpChapter(
+            id: "eigener-server", title: String(localized: "Eigener MailKeeper-Server"), symbol: "server.rack",
+            paragraphs: [
+                String(localized: "Das brauchst du nur, wenn du selbst einen MailKeeper-Server betreibst. Er ruft Postfächer rund um die Uhr ab, auch wenn dieser Mac aus ist, und führt ein Archiv je Person."),
+            ] + (serverArchive ? [] : [
+                String(localized: "Die Mails auf dem Server zeigt die App nicht."),
+            ]) + [
+                String(localized: "Du richtest ihn unter Einstellungen › Server ein, mit seiner Adresse und dem Token aus seiner Konfiguration. Das Token liegt im Schlüsselbund. „Trennen …“ löscht beides auf diesem Mac; der Server läuft weiter."),
+                String(localized: "Ein Konto wird erst geprüft, dann gespeichert: Der Server meldet sich an und nennt die Ordner, und du wählst, welche er abruft. Spam und Papierkorb ruft er nie ab. Passwörter lassen sich setzen, aber nicht auslesen."),
+                String(localized: "Änderungen gelten ab dem nächsten Abruf; „Jetzt abrufen“ zieht ihn vor. Entfernst du ein Konto, bleiben die archivierten Mails auf dem Server."),
+                String(localized: "Ist Paperless auf dem Server eingerichtet, legst du hier auch fest, welche Anhänge er übergibt. Vor dem Sichern siehst du, wie viele Dokumente dazukämen."),
+            ],
+            keywords: String(localized: "server mailkeeperd eigener token adresse paperless anhänge konto person verbinden trennen ziti")),
+        HelpChapter(
             id: "sicherheit", title: String(localized: "Sicherheit"), symbol: "lock",
             paragraphs: [
                 String(localized: "Das Archiv ist nicht verschlüsselt: Die Mails liegen als gewöhnliche .eml-Dateien da, damit sie ohne MailKeeper lesbar bleiben. Die Verschlüsselung kommt von FileVault — liegt das Archiv auf einem unverschlüsselten Laufwerk, sagt die Statusleiste das."),
@@ -144,14 +180,14 @@ enum HelpBook {
             id: "tasten", title: String(localized: "Tastenkürzel"), symbol: "keyboard",
             paragraphs: [
                 String(localized: "• ⌘R aktualisieren · ⇧⌘R neue Mails abrufen"),
-                String(localized: "• ⌘⌫ aus dem Archiv löschen · ⇧⌘E Auswahl exportieren"),
+                String(localized: "• ⌘⌫ aus dem Archiv löschen · ⌥⌘⌫ komplett entfernen · ⇧⌘E Auswahl exportieren"),
                 String(localized: "• ⌥⌘F Suchtext in Suchsprache übersetzen"),
                 String(localized: "• ⌥⌘S Mail zusammenfassen · ⌥⇧⌘S Konversation zusammenfassen"),
                 String(localized: "• ⌘[ zurück · ⌘] vorwärts · ⇧⌘O Archiv öffnen · ⌘, Einstellungen"),
                 String(localized: "• ⌘? diese Hilfe"),
             ],
             keywords: String(localized: "tastenkürzel shortcuts tasten befehle")),
-    ]
+    ] }
 }
 
 struct HelpWindow: View {
@@ -169,11 +205,12 @@ struct HelpWindow: View {
             List(shown, selection: $selection) { chapter in
                 Label(chapter.title, systemImage: chapter.symbol).tag(chapter.id)
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
             .searchable(text: $search, placement: .sidebar, prompt: Text("In der Hilfe suchen"))
             .overlay {
                 if shown.isEmpty { ContentUnavailableView.search(text: search) }
             }
+            // outermost: inside of `searchable` it has no effect, and the titles were cut off
+            .navigationSplitViewColumnWidth(min: 235, ideal: 235)
         } detail: {
             if let chapter = HelpBook.chapters.first(where: { $0.id == selection }) {
                 ScrollView {

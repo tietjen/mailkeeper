@@ -64,7 +64,8 @@ read API in front of them — two moving parts instead of one.
    - Neither → refused. "No assertion" never means a default person. An empty or short token is
      refused at start, as is a configuration that maps a user to a person without an archive.
    - **A person reads only their own archive** — the admin is no exception (plan: setting up is
-     not reading). Ids are archive identities; one from another archive is `not_found`, worded
+     not reading). The app reads through `mailkeeperd` with a device token instead (ADR-0022).
+     Ids are archive identities; one from another archive is `not_found`, worded
      "does not exist or is not visible to this user" (§14.5).
    - Honest limit: the process can read every archive on the volume; the mapping in the
      connector is the access control, as root on the volume sees everything anyway (plan).

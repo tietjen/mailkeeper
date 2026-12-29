@@ -186,6 +186,7 @@ struct MessageTable: NSViewRepresentable {
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
+            menu.autoenablesItems = !model.isServerCopy  // on a copy `decide` greys out
             guard let table else { return }
             // A right-click outside the selection acts on the clicked row, like Mail and Finder.
             let clicked = table.clickedRow
@@ -195,23 +196,23 @@ struct MessageTable: NSViewRepresentable {
             guard !model.actionSelection.isEmpty else { return }
             let count = model.actionSelection.count
             if model.sidebarSelection == .trash {
-                add(menu, count == 1 ? String(localized: "Wiederherstellen") : String(localized: "\(count) Mails wiederherstellen"), #selector(restore))
-                add(menu, String(localized: "Endgültig löschen …"), #selector(purge))
+                add(menu, count == 1 ? String(localized: "Wiederherstellen") : String(localized: "\(count) Mails wiederherstellen"), #selector(restore), decides: true)
+                add(menu, String(localized: "Endgültig löschen …"), #selector(purge), decides: true)
                 menu.addItem(.separator())
                 add(menu, String(localized: "Exportieren …"), #selector(export))
             } else {
-                add(menu, String(localized: "Auf dem Server löschen …"), #selector(deleteOnServer))
-                add(menu, String(localized: "Aus dem Archiv löschen …"), #selector(deleteFromArchive))
-                add(menu, String(localized: "Komplett entfernen …"), #selector(removeEverywhere))
+                add(menu, String(localized: "Auf dem Server löschen …"), #selector(deleteOnServer), decides: true)
+                add(menu, String(localized: "Aus dem Archiv löschen …"), #selector(deleteFromArchive), decides: true)
+                add(menu, String(localized: "Komplett entfernen …"), #selector(removeEverywhere), decides: true)
                 menu.addItem(.separator())
-                add(menu, String(localized: "Auf den Server zurückspielen …"), #selector(restoreToServer))
+                add(menu, String(localized: "Auf den Server zurückspielen …"), #selector(restoreToServer), decides: true)
                 add(menu, String(localized: "Exportieren …"), #selector(export))
                 menu.addItem(.separator())
                 if model.sidebarSelection == .spamReview || model.anyInJunk(Array(model.actionSelection.prefix(50))) {
-                    add(menu, String(localized: "Kein Spam (→ zurück, wo auf dem Server)"), #selector(rescue))
+                    add(menu, String(localized: "Kein Spam (→ zurück, wo auf dem Server)"), #selector(rescue), decides: true)
                 }
                 add(menu, model.sidebarSelection == .spamReview ? String(localized: "Ist Spam")
-                          : String(localized: "Ist Spam (→ Spam-Ordner, wo auf dem Server)"), #selector(markSpam))
+                          : String(localized: "Ist Spam (→ Spam-Ordner, wo auf dem Server)"), #selector(markSpam), decides: true)
                 menu.addItem(.separator())
                 let kinds = NSMenu()
                 for c in MailCategory.allCases {
@@ -221,10 +222,11 @@ struct MessageTable: NSViewRepresentable {
                     item.image = NSImage(systemSymbolName: c.icon, accessibilityDescription: nil)
                     kinds.addItem(item)
                 }
-                add(menu, count == 1 ? String(localized: "Ablage ändern …") : String(localized: "Ablage von \(count) Mails ändern …"), #selector(place))
+                add(menu, count == 1 ? String(localized: "Ablage ändern …") : String(localized: "Ablage von \(count) Mails ändern …"), #selector(place), decides: true)
                 let kindItem = NSMenuItem(title: count == 1 ? String(localized: "Art festlegen") : String(localized: "Art festlegen für \(min(count, AppModel.maxClassify)) Mails"),
                                           action: nil, keyEquivalent: "")
                 kindItem.submenu = kinds
+                if model.isServerCopy { decide(kindItem) }
                 menu.addItem(kindItem)
                 if model.aiConfig.enabled {
                     add(menu, count == 1 ? String(localized: "Mit KI einordnen") : String(localized: "\(min(count, AppModel.maxClassify)) Mails mit KI einordnen"),
@@ -233,10 +235,17 @@ struct MessageTable: NSViewRepresentable {
             }
         }
 
-        private func add(_ menu: NSMenu, _ title: String, _ action: Selector) {
+        private func add(_ menu: NSMenu, _ title: String, _ action: Selector, decides: Bool = false) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
+            if decides, model.isServerCopy { decide(item) }
             menu.addItem(item)
+        }
+
+        /// What decides about mails is grey on a copy (`View.decides`).
+        private func decide(_ item: NSMenuItem) {
+            item.isEnabled = false
+            item.toolTip = ServerArchiveModel.notYet
         }
 
         @objc private func deleteOnServer() { model.planSelection(.serverDelete) }

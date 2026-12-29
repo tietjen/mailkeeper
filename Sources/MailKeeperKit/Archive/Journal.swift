@@ -90,6 +90,13 @@ public struct JournalEvent: Codable, Sendable, Equatable {
         case category = "cat", verdict = "vd", memory = "mem"
     }
 
+    /// Where a `seen` event saw the message.
+    var location: LocationInfo? {
+        guard let mailbox else { return nil }
+        return LocationInfo(account: account, mailbox: mailbox, uidValidity: uidValidity, uid: uid, providerID: providerID,
+                            internalDate: internalDate.map(Date.init(timeIntervalSince1970:)), flags: flags ?? [], labels: labels ?? [])
+    }
+
     public static func trash(_ kind: Kind, identity: String, time: Double = Date().timeIntervalSince1970) -> JournalEvent {
         JournalEvent(kind: kind, time: time, account: archiveAccount, identity: identity)
     }
@@ -160,6 +167,7 @@ public struct LocationInfo: Sendable, Equatable {
 /// Not thread-safe: owned by the archive writer.
 public final class Journal {
     public let root: URL
+    private let readOnly: Bool
     private var handles: [String: FileHandle] = [:]
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -167,8 +175,9 @@ public final class Journal {
         return e
     }()
 
-    init(root: URL) {
+    init(root: URL, readOnly: Bool = false) {
         self.root = root
+        self.readOnly = readOnly
     }
 
     deinit {
@@ -176,6 +185,8 @@ public final class Journal {
     }
 
     public func append(_ event: JournalEvent) throws {
+        // Every decision is journalled before anything else changes: the one lock of a copy.
+        guard !readOnly else { throw ArchiveError.copyIsReadOnly }
         var line = try encoder.encode(event)
         line.append(0x0A)
         let handle = try handleFor(account: event.account, time: event.time)

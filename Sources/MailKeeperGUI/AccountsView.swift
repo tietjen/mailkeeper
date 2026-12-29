@@ -13,6 +13,19 @@ struct AccountsSettings: View {
     @State private var message: String?
 
     var body: some View {
+        if model.isServerCopy {
+            ContentUnavailableView {
+                Label("Archiv vom Server", systemImage: "server.rack")
+            } description: {
+                Text("Dieses Archiv führt der Server. Konten richtest du unter Server ein.")
+            }
+            .frame(width: 560, height: 430)
+        } else {
+            ownAccounts
+        }
+    }
+
+    private var ownAccounts: some View {
         VStack(alignment: .leading, spacing: 10) {
             // accounts belong to the archive (accounts.json in it): say which one (TJ)
             if model.hasArchive {

@@ -191,7 +191,9 @@ BUNDLE_KEY=$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$OUT/$APP_NAME.a
 # ---------------------------------------------------------------- 5. appcast + sums
 
 say "appcast.xml (Schlüssel der App: $BUNDLE_KEY)"
-NOTES=$(awk "/^## \[$VERSION_ARG\]/{f=1;next} /^## \[/{f=0} f" CHANGELOG.md | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+# As Markdown, which the update window formats itself (every released version carries Sparkle 2.10).
+# Without the attribute it takes the text for HTML and shows the asterisks.
+NOTES=$(Scripts/release-notes.sh "$VERSION_ARG") || die "kein Text für das Update-Fenster"
 cat > "$OUT/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -206,7 +208,7 @@ cat > "$OUT/appcast.xml" <<XML
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION_ARG</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<pre>$NOTES</pre>]]></description>
+      <description sparkle:format="markdown"><![CDATA[$NOTES]]></description>
       <!-- sign_update already supplies length= next to the signature; writing it again
            would make the XML invalid (duplicate attribute). -->
       <enclosure url="$FEED_BASE/v$VERSION_ARG/$APP_NAME-$VERSION_ARG.dmg"

@@ -99,6 +99,7 @@ struct ContentView: View {
                     }
                     .safeAreaInset(edge: .top, spacing: 0) {
                         VStack(spacing: 0) {
+                            ServerArchiveBars(model: model)
                             if model.sidebarSelection == .trash { TrashBar(model: model) }
                             if model.sidebarSelection == .spamReview { SpamReviewBar(model: model) }
                             if model.sidebarSelection == .suspicious { SuspiciousBar(model: model) }
@@ -130,7 +131,7 @@ struct ContentView: View {
         }
         .navigationTitle(model.currentArchiveName)
         .navigationSubtitle(model.placeName)
-        .toolbarTitleMenu { ArchiveMenuItems(model: model) }  // click the title: switch archives (TJ)
+        .toolbarTitleMenu { if !model.serverArchive.isConnected { ArchiveMenuItems(model: model) } }  // click the title: switch archives (TJ)
         .searchable(text: $model.searchText, placement: .toolbar, prompt: "Suchen, z. B. from:amazon has:pdf")
         .searchSuggestions {
             ForEach(model.suggestions, id: \.completion) { s in
@@ -167,10 +168,12 @@ struct ContentView: View {
             }
             ToolbarItem {
                 Button { model.syncAll() } label: {
-                    if model.syncRunning { ProgressView().controlSize(.small) } else { Label("Abrufen", systemImage: "arrow.down.circle") }
+                    if model.syncRunning || model.serverArchive.isFetching { ProgressView().controlSize(.small) } else { Label("Abrufen", systemImage: "arrow.down.circle") }
                 }
-                .disabled(model.syncRunning || model.importRunning || model.actionRunning || model.accountConfigs.isEmpty)
-                .help(model.noArchiveYet ? "Erst ein Archiv anlegen: Hilfe › Einrichtung …"
+                .disabled(model.isServerCopy ? !model.serverArchive.canFetch
+                          : model.syncRunning || model.importRunning || model.actionRunning || model.accountConfigs.isEmpty)
+                .help(model.isServerCopy ? "Der Server ruft seine Konten ab, danach kommen die neuen Mails hierher"
+                      : model.noArchiveYet ? "Erst ein Archiv anlegen: Hilfe › Einrichtung …"
                       : !model.hasArchive ? "Das Archiv ist nicht geöffnet – seine Konten erscheinen, sobald es wieder erreichbar ist."
                       : model.accountConfigs.isEmpty ? "Erst ein Konto anlegen: Einstellungen › Konten"
                       : model.actionRunning ? "Erst wenn die laufende Aktion fertig ist (oder mit × anhalten)"
@@ -186,7 +189,7 @@ struct ContentView: View {
                     Label("Importieren", systemImage: "square.and.arrow.down")
                 }
                 .disabled(!model.hasArchive)
-                .help("Mails aus Maildir, mbox oder .eml-Dateien ins Archiv übernehmen")
+                .decides(model, help: "Mails aus Maildir, mbox oder .eml-Dateien ins Archiv übernehmen")
             }
         }
         .onAppear {
@@ -470,7 +473,7 @@ struct ReaderView: View {
                         .buttonStyle(.link).controlSize(.small)
                         .help("Was die KI aus dem Gedächtnis gesehen hat: deine Notizen, Entscheidungen und das Absenderprofil")
                         .popover(isPresented: $showWhy, arrowEdge: .bottom) {
-                            WhyPopover(lines: whyLines) { id in
+                            WhyPopover(model: model, lines: whyLines) { id in
                                 Task { _ = await model.forgetMemory([id]); whyLines = model.why(messageID) }
                             }
                         }
@@ -487,8 +490,8 @@ struct ReaderView: View {
                 }
             }
             .menuStyle(.button).controlSize(.small).fixedSize()
-            .help("Die Art selbst festlegen – keine Regel und kein Modell ändert sie danach; MailKeeper lernt daraus")
             .disabled(model.actionRunning)
+            .decides(model, help: "Die Art selbst festlegen – keine Regel und kein Modell ändert sie danach; MailKeeper lernt daraus")
             if model.aiConfig.enabled, category?.source != .user {
                 Button(category?.category == nil ? "Mit KI einordnen" : "Neu einordnen") { model.classifySelection() }
                     .controlSize(.small).disabled(model.actionRunning)
@@ -500,21 +503,21 @@ struct ReaderView: View {
             if inJunk, rescuable {
                 Button("Kein Spam → zurück") { model.rescueSelection() }
                     .controlSize(.small).disabled(model.actionRunning)
-                    .help("Auf dem Server aus dem Spam-Ordner dorthin zurück, wo die Mail vorher lag (sonst in den Posteingang); das Archiv merkt es sich, und der Spam-Filter des Servers lernt meist mit")
+                    .decides(model, help: "Auf dem Server aus dem Spam-Ordner dorthin zurück, wo die Mail vorher lag (sonst in den Posteingang); das Archiv merkt es sich, und der Spam-Filter des Servers lernt meist mit")
             } else if inJunk, category?.verdict != "ham" {
                 Button("Kein Spam") { model.rescueSelection() }
                     .controlSize(.small)
-                    .help("Diese Mail liegt auf keinem Server, den MailKeeper kennt (importiert): nur dein Urteil wird im Archiv vermerkt")
+                    .decides(model, help: "Diese Mail liegt auf keinem Server, den MailKeeper kennt (importiert): nur dein Urteil wird im Archiv vermerkt")
             }
             if inJunk {
                 if category?.verdict != "spam" {
-                    Button("Ist Spam") { model.markSpamSelection() }.controlSize(.small)
+                    Button("Ist Spam") { model.markSpamSelection() }.controlSize(.small).decides(model)
                 }
             } else if category?.verdict != "spam", looksSuspicious {
                 // 6.4: outside the spam folder — moved there on the server, one click
                 Button(movableToJunk ? "Ist Spam → Spam-Ordner" : "Ist Spam") { model.markSpamSelection() }
                     .controlSize(.small).disabled(model.actionRunning)
-                    .help(movableToJunk ? "Auf dem Server in den Spam-Ordner verschieben; das Archiv merkt sich deine Entscheidung"
+                    .decides(model, help: movableToJunk ? "Auf dem Server in den Spam-Ordner verschieben; das Archiv merkt sich deine Entscheidung"
                                         : "Diese Mail liegt auf keinem Server, den MailKeeper kennt: nur dein Urteil wird vermerkt")
             }
         }
@@ -556,7 +559,7 @@ struct ReaderView: View {
                     if (level == .suspicious || level == .likely || modelSpam), category?.verdict != "ham" {
                         Button("Einschätzung korrigieren …") { correcting = CorrectionTarget(id: messageID, message: m, classification: category) }
                             .controlSize(.small)
-                            .help("Die Mail ist echt: dein Urteil, auf Wunsch eine Regel (Beziehung) und ein Hinweis für die KI – und gleichartige Mails werden neu eingeordnet")
+                            .decides(model, help: "Die Mail ist echt: dein Urteil, auf Wunsch eine Regel (Beziehung) und ein Hinweis für die KI – und gleichartige Mails werden neu eingeordnet")
                     }
                     if !lures.isEmpty {
                         Text(lures.count == 1 ? "1 auffälliger Link" : "\(lures.count) auffällige Links").foregroundStyle(.orange)
@@ -597,7 +600,7 @@ struct ReaderView: View {
                         Task { _ = await model.addDomain(domain, to: lookAlike); relation = model.relationCheck(messageID) }
                     }
                     .controlSize(.small)
-                    .help("Nur wenn du sicher bist: \(domain) wird zur Beziehung „\(DisplayText.safe(lookAlike.name))“ hinzugefügt und gilt danach als echt")
+                    .decides(model, help: "Nur wenn du sicher bist: \(domain) wird zur Beziehung „\(DisplayText.safe(lookAlike.name))“ hinzugefügt und gilt danach als echt")
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -625,6 +628,8 @@ struct ReaderView: View {
             String(localized: "auf dem Server: ") + d.locations.filter(\.isOnServer).map { "\($0.account) › \($0.mailbox)" }.joined(separator: ", ")
         case .archiveOnly:
             d.locations.contains { $0.uid != nil } ? String(localized: "auf dem Server gelöscht") : String(localized: "importiert, auf keinem Server")
+        case .trash where model.isServerCopy:
+            String(localized: "wird hier noch nicht geleert")
         case .trash:
             d.purgeDate(days: model.trashDays).map { String(localized: "wird am \($0.formatted(date: .long, time: .omitted)) endgültig gelöscht") }
                 ?? String(localized: "bleibt, bis du den Papierkorb leerst")
@@ -638,10 +643,10 @@ struct ReaderView: View {
                 .background(Capsule().fill(tint.opacity(0.12)))
             Text(DisplayText.safe(detail)).foregroundStyle(.secondary).lineLimit(2)
             if d.place == .trash {
-                Button("Wiederherstellen") { model.restoreSelection() }.controlSize(.small).disabled(model.actionRunning)
+                Button("Wiederherstellen") { model.restoreSelection() }.controlSize(.small).disabled(model.actionRunning).decides(model)
             } else if d.place == .archiveOnly {
                 Button("Zurückspielen …") { model.planSelection(.restore) }.controlSize(.small).disabled(model.actionRunning)
-                    .help("Die Mail aus dem Archiv wieder auf den Server laden")
+                    .decides(model, help: "Die Mail aus dem Archiv wieder auf den Server laden")
             }
         }
         .font(.callout)
@@ -676,6 +681,7 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            ServerArchiveStatus(archive: model.serverArchive)
             if let p = model.syncProgress {
                 ProgressView().controlSize(.mini)
                 Text(syncText(p)).lineLimit(1)
@@ -701,6 +707,7 @@ struct StatusBar: View {
                           systemImage: "exclamationmark.arrow.circlepath")
                 }
                 .buttonStyle(.link)
+                .decides(model)
             }
             if let p = model.embedProgress, p.total > 0 {
                 ProgressView(value: Double(min(p.done, p.total)), total: Double(p.total))

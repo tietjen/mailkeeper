@@ -157,7 +157,7 @@ struct UnsubscribeRow: View {
                 } else {
                     HStack(spacing: 6) {
                         Button(running ? "Melde ab …" : "Vom Newsletter abmelden …") { confirming = true }
-                            .controlSize(.small).disabled(running)
+                            .controlSize(.small).disabled(running).decides(model)
                         Text(Self.how(assessment)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if let result { Text(DisplayText.safe(result)).foregroundStyle(.secondary).lineLimit(2) }

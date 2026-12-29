@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **[Handbuch](handbuch/)** | zehn Kapitel, in der Reihenfolge, in der man sie braucht |
+| **[Handbuch](handbuch/)** | elf Kapitel, in der Reihenfolge, in der man sie braucht |
 | **[Funktionsreferenz](funktionen.md)** | jede Funktion mit ihren Grenzen, zum Nachschlagen |
 | **[Wie MailKeeper gebaut ist](architektur.md)** | Archiv, Abruf, Aktionen, KI, Spam-Erkennung — mit Diagrammen |
 | **[Gmail mit Google-Anmeldung](gmail-oauth.md)** | Schritt für Schritt durch Googles Cloud-Konsole |

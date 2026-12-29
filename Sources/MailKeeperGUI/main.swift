@@ -4,7 +4,27 @@ import SwiftUI
 // SwiftUI app entry without @main, so the executable target can keep a main.swift
 // (SwiftPM convention used across these apps).
 
+/// A pass over a server's archive ends before the app does: it is writing into the copy.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var archive: ServerArchiveModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let archive, archive.isConnected else { return .terminateNow }
+        var hasReplied = false
+        let reply = {
+            guard !hasReplied else { return }
+            hasReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task { await archive.stop(); reply() }
+        // The copy survives being cut off (the next start reads it again), so nobody waits for long.
+        Task { try? await Task.sleep(for: .seconds(10)); reply() }
+        return .terminateLater
+    }
+}
+
 struct MailKeeperApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
     @State private var tour = IntroTour()
     @State private var setup = SetupAssistant()
@@ -15,6 +35,7 @@ struct MailKeeperApp: App {
             ContentView(model: model, tour: tour, setup: setup)
                 .frame(minWidth: 900, minHeight: 520)
                 .task { await ContentRules.shared.compile() }
+                .onAppear { delegate.archive = model.serverArchive }
         }
         Window("MailKeeper-Hilfe", id: "help") {
             HelpWindow()
@@ -32,7 +53,7 @@ struct MailKeeperApp: App {
                     .tabItem { Label("Beziehungen", systemImage: "building.2") }
                 RuleSettings(model: model)
                     .tabItem { Label("Regeln", systemImage: "list.bullet.rectangle") }
-                ServerSettings(server: server)
+                ServerSettings(server: server, archive: model.serverArchive)
                     .tabItem { Label("Server", systemImage: "server.rack") }
                 GoldSettings(model: model)
                     .tabItem { Label("Messung", systemImage: "gauge.with.dots.needle.50percent") }
@@ -49,14 +70,17 @@ struct MailKeeperApp: App {
                     .disabled(model.archiveSwitchBlocked)
                 Button("Neues Archiv anlegen …") { model.createArchive() }
                     .disabled(model.archiveSwitchBlocked)
-                Menu("Archiv wechseln") { ArchiveMenuItems(model: model) }
-                    .disabled(model.archiveSwitchBlocked)
+                if !model.serverArchive.isConnected {
+                    Menu("Archiv wechseln") { ArchiveMenuItems(model: model) }
+                        .disabled(model.archiveSwitchBlocked)
+                }
                 Menu("Importieren") {
                     ForEach(ImportKind.allCases) { kind in
                         Button(kind.title) { model.startImport(kind) }
                     }
                 }
                 .disabled(!model.hasArchive)
+                .decides(model)
                 Divider()
                 Button("Auswahl exportieren …") { model.exportSelection() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
@@ -70,13 +94,17 @@ struct MailKeeperApp: App {
                 Button("Aus dem Archiv löschen …") { model.planSelection(.archiveDelete) }
                     .keyboardShortcut(.delete, modifiers: .command)
                     .disabled(model.actionSelection.isEmpty || model.sidebarSelection == .trash)
+                    .decides(model)
                 Button("Auf dem Server löschen …") { model.planSelection(.serverDelete) }
                     .disabled(model.actionSelection.isEmpty || model.sidebarSelection == .trash)
+                    .decides(model)
                 Button("Komplett entfernen …") { model.planSelectionRemoval() }
                     .keyboardShortcut(.delete, modifiers: [.command, .option])
                     .disabled(model.actionSelection.isEmpty || model.sidebarSelection == .trash)
+                    .decides(model)
                 Button("Auf den Server zurückspielen …") { model.planSelection(.restore) }
                     .disabled(model.actionSelection.isEmpty || model.sidebarSelection == .trash)
+                    .decides(model)
             }
             CommandGroup(after: .textEditing) {
                 Button("Suchtext in Suchsprache übersetzen") { model.translateSearch() }
@@ -96,6 +124,7 @@ struct MailKeeperApp: App {
                     .keyboardShortcut("r")
                 Button("Neue Mails abrufen") { model.syncAll() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(model.isServerCopy && !model.serverArchive.canFetch)
             }
             // The stock help item would open a help book that does not exist.
             CommandGroup(replacing: .help) { HelpMenuItems(tour: tour, setup: setup) }

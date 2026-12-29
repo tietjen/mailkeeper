@@ -17,7 +17,7 @@ enum ServerPlacement: Hashable {
 
 extension AppModel {
     func askPlacement(_ ids: [Int64]) {
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, !refuseOnCopy() else { return }
         placing = PlacementRequest(ids: ids)
     }
 

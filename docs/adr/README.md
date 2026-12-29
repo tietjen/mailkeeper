@@ -23,6 +23,7 @@
 | [0019](0019-paperless-upload.md) | Uploading attachments to Paperless | proposed |
 | [0020](0020-admin-api.md) | The admin API: setting the server up from the app | accepted |
 | [0021](0021-icloud-drive-load.md) | Archives in iCloud Drive: one folder level for blobs (format 2) | accepted |
+| [0022](0022-server-archive-copy.md) | The server's archive in the app: a copy that is only read | proposed |
 
 Evidence for 0001–0004 and 0007: [spike results](../spikes/README.md).
 

@@ -57,7 +57,8 @@ the server up later (Phase 5); until then the deployment's configuration does.
   big mailbox holds up the others for hours; `running` in the status file shows who is busy. A
   deadline or parallel people come when the family is added (mailkeeper-server, Phase 6).
 - Phase 1 needs no port, no API and no Ziti: the server only connects out, to mail servers and to
-  a bridge on loopback.
+  a bridge on loopback. Later it also hands people's archives to their own devices, on a listener of its
+  own (ADR-0022).
 - Exactly the pinned versions on Linux (`--force-resolved-versions`): its manifest lacks Sparkle,
   and SwiftPM would otherwise resolve anew and rewrite `Package.resolved`.
 - The texts of the core speak of the keychain; mailkeeperd names the missing secret file instead.
