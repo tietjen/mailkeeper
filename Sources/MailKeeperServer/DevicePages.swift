@@ -43,8 +43,9 @@ public struct DevicePages: Sendable {
 
     let store: DeviceStore
     let signIn: SignIn
-    /// Drawn at the start: a form does not outlive the process.
-    let formKey = SymmetricKey(size: .bits256)
+    /// Drawn at the start: a form does not outlive the process. The raw bytes: swift-crypto's
+    /// `SymmetricKey` is not Sendable on Linux.
+    let formKey = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
     let attempts = CodeAttempts()
     let strangers = ProbeGate()
     let timeZone: TimeZone
@@ -122,7 +123,7 @@ public struct DevicePages: Sendable {
     private func act(_ action: Action, _ fields: [String: String], user: String, person: String, _ entry: inout Entry) async throws {
         let value = fields[action == .revoke ? "id" : "code"] ?? ""
         guard let token = Data(base64Encoded: fields["token"] ?? ""),
-              HMAC<SHA256>.isValidAuthenticationCode(token, authenticating: Self.signed(user, action, value), using: formKey) else {
+              HMAC<SHA256>.isValidAuthenticationCode(token, authenticating: Self.signed(user, action, value), using: SymmetricKey(data: formKey)) else {
             throw Refused(status: 403, reason: "form_token", title: "Nicht angenommen",
                           message: "Dieses Formular gilt nicht mehr. Fang bei deinen Geräten noch einmal an.")
         }
@@ -184,7 +185,7 @@ public struct DevicePages: Sendable {
     }
 
     func formToken(user: String, action: Action, value: String) -> String {
-        Data(HMAC<SHA256>.authenticationCode(for: Self.signed(user, action, value), using: formKey)).base64EncodedString()
+        Data(HMAC<SHA256>.authenticationCode(for: Self.signed(user, action, value), using: SymmetricKey(data: formKey))).base64EncodedString()
     }
 
     /// Neither user nor action can contain the `|`, so no two triples read the same.
