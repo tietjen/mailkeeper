@@ -472,7 +472,7 @@ struct TrashBar: View {
         HStack(spacing: 10) {
             Image(systemName: "trash").foregroundStyle(.secondary)
             if model.isServerCopy {
-                Text("Den Papierkorb leert der Server.").font(.callout).foregroundStyle(.secondary)
+                Text("Der Papierkorb wird hier noch nicht geleert.").font(.callout).foregroundStyle(.secondary)
             } else {
                 period
             }

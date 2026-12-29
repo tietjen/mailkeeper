@@ -2106,7 +2106,7 @@ final class AppModel {
     func startTextIndexing() {
         guard let root = archiveRoot, let reader, textIndexTask == nil, !syncRunning, !importRunning, !actionRunning else { return }
         textStats = try? reader.attachmentTextStats()
-        // On a copy only what fills this Mac's own index: the server empties the trash, and the
+        // On a copy only what fills this Mac's own index: the trash is not emptied here yet, and the
         // person's rules decide there.
         let isServerCopy = self.isServerCopy, trashDays = isServerCopy ? nil : self.trashDays
         let expired = trashDays != nil && (stats?.trashed ?? 0) > 0  // may hold mail past the period to purge

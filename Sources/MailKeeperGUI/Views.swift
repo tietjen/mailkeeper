@@ -629,7 +629,7 @@ struct ReaderView: View {
         case .archiveOnly:
             d.locations.contains { $0.uid != nil } ? String(localized: "auf dem Server gelöscht") : String(localized: "importiert, auf keinem Server")
         case .trash where model.isServerCopy:
-            String(localized: "der Server leert ihn")
+            String(localized: "wird hier noch nicht geleert")
         case .trash:
             d.purgeDate(days: model.trashDays).map { String(localized: "wird am \($0.formatted(date: .long, time: .omitted)) endgültig gelöscht") }
                 ?? String(localized: "bleibt, bis du den Papierkorb leerst")

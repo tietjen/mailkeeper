@@ -4406,16 +4406,6 @@
         }
       }
     },
-    "Den Papierkorb leert der Server.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server empties the trash."
-          }
-        }
-      }
-    },
     "Den Server ändert MailKeeper nur auf deinen Befehl: Auf dem Server löschen, Zurückspielen, Ablage auch auf dem Server, „Kein Spam“ und „Ist Spam“ – immer erst nach einem Plan, den du bestätigst.": {
       "localizations": {
         "en": {
@@ -4646,6 +4636,16 @@
         }
       }
     },
+    "Der Papierkorb wird hier noch nicht geleert.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The trash is not emptied here yet."
+          }
+        }
+      }
+    },
     "Der Server antwortet nicht. Läuft die Verbindung (z. B. OpenZiti)? %@": {
       "localizations": {
         "en": {
@@ -4722,16 +4722,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "The server keeps running unchanged. To connect again you need the address and the token."
-          }
-        }
-      }
-    },
-    "der Server leert ihn": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "the server empties it"
           }
         }
       }
@@ -13962,6 +13952,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "will be deleted for good on %@"
+          }
+        }
+      }
+    },
+    "wird hier noch nicht geleert": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "is not emptied here yet"
           }
         }
       }
