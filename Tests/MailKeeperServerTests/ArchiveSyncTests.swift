@@ -803,6 +803,26 @@ struct ArchiveSyncTests {
         #expect(server.askedMails.count == (asked ? 1 : 3))
     }
 
+    /// The person's own wish: the server is not needed for it, so a line that breaks right after it, or
+    /// a restart without the server, changes nothing.
+    @Test func readingAnewNeedsNoServer() async throws {
+        let server = try await Server()
+        for i in 100..<320 { try await server.add(mail("o\(i)@example.org", subject: "Andere \(i)"), uid: UInt32(i)) }
+        let copy = try Copy(of: server)
+        try await copy.run()
+        let before = try facts(copy.writer)
+        server.quiet()
+        server.onRequest { _, _ in .beforeTheAnswer }
+        try await copy.sync().readAnew()
+        #expect(try facts(copy.writer) == before && server.asked.isEmpty)
+        await #expect { try await copy.run() } throws: { isUnreachable($0) }
+        #expect(try facts(copy.writer) == before)
+        server.quiet()
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+        #expect(server.askedMails.isEmpty)
+    }
+
     /// The same after a journal was set aside, also if the line breaks before the new one is complete.
     @Test(arguments: [false, true])
     func aBreakAfterSettingAsideHidesNothing(inTheJournal: Bool) async throws {

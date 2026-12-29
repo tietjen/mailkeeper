@@ -154,6 +154,13 @@ public struct ArchiveSync: Sendable {
         return Outcome(manifest: manifest, loaded: pass.loaded, missing: missing, setAside: asides.last, onlyHere: onlyHere)
     }
 
+    /// Reads the journal that is here anew. The server is not needed for it: the copy shows afterwards
+    /// what it showed before, whatever happens to the next run.
+    public func readAnew() async throws {
+        try await writer.resetCopy(settingJournalAsideAs: nil)
+        await applyWhatIsHere()
+    }
+
     /// What one run keeps in mind.
     private struct Pass {
         var startedOver = false
