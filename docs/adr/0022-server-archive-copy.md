@@ -36,7 +36,11 @@ the Mac reads. Deciding from the Mac comes in stage 2, moving a local archive ov
    person as an argument. What belongs to someone else is answered like something that does not exist.
 6. **The person approves the device, not the app and not the administrator.** The app shows a code of
    eight letters and offers to open `/geraete` on the server. The person signs in there, compares name and
-   code, and approves. The app names no person: it learns from the server whose archive it gets. A
+   code, ticks "the code is on my device" and approves; the server insists on the tick, so that a link
+   someone sent is not one click away from an approval. The app names no person: it learns from the
+   server whose archive it gets, says so and loads nothing before a yes, because the browser may be
+   signed in as someone else. A no gives the access back. If the app quits while it asks, the device
+   stays in the list at `/geraete` until it is revoked, but nobody has its token any more. A
    code works once and for five minutes; ten wrong ones in a minute are the limit per person, 20
    devices the most a person can have.
 7. **Signing in is that of the web view (ADR-0018).** The sign-in proxy proves itself with its secret

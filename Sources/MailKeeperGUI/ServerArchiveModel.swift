@@ -84,6 +84,9 @@ final class ServerArchiveModel {
 
     /// The code to be approved.
     private(set) var pairing: ArchiveClient.Pairing?
+    /// Who approved this Mac, while the app asks whether to load that person's archive.
+    private(set) var approvedBy: String?
+    private var agreement: AsyncStream<Void>.Continuation?
     private(set) var connecting: Task<Void, Never>?
     private(set) var connectError: String?
     private(set) var isLeaving = false
@@ -526,7 +529,10 @@ final class ServerArchiveModel {
     func connect(_ address: String) {
         begin { model in
             let base = try ServerModel.address(address, example: "http://server.example.ziti:8729")
-            try await model.pair(base) { person, token in try await model.makeCopy(of: base, person: person, token: token) }
+            try await model.pair(base) { person, token in
+                try await model.agree(to: person)
+                try await model.makeCopy(of: base, person: person, token: token)
+            }
         }
     }
 
@@ -547,6 +553,19 @@ final class ServerArchiveModel {
     }
 
     func cancelConnecting() { connecting?.cancel() }
+
+    /// The answer to `approvedBy`. The other one is `cancelConnecting()`, which gives the access back.
+    func loadApproved() { agreement?.yield() }
+
+    /// In the browser someone else may be signed in, and the app learns only now who it was: nothing is
+    /// written to this Mac before the person here has seen the name.
+    private func agree(to person: String) async throws {
+        let (answers, agreement) = AsyncStream.makeStream(of: Void.self)
+        (approvedBy, self.agreement) = (person, agreement)
+        defer { (approvedBy, self.agreement) = (nil, nil) }
+        for await _ in answers { return }
+        throw CancellationError()  // the stream ends only with the task
+    }
 
     private func begin(_ work: @escaping @MainActor (ServerArchiveModel) async throws -> Void) {
         guard isAvailable, connecting == nil, !isLeaving else { return }

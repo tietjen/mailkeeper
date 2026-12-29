@@ -75,8 +75,10 @@ struct ServerSettingsTests {
 
     /// Runs against nothing: neither keychain nor preferences keep what never worked.
     @Test func anAddressIsKeptOnlyWhenTheServerAnswered() async throws {
-        let name = "mailkeeper-test-\(UUID().uuidString)", defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "mailkeeper-gui-\(UUID().uuidString)").resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = UserDefaults(suiteName: folder.appending(path: "settings").path)!
         let store = Memory(), server = ServerModel(credentials: CredentialStore(backend: store), defaults: defaults)
         for address in ["", "server", "http://mail.example.org:1", "http://u:p@localhost:1", "http://localhost:1/x", "http://localhost:1"] {
             await #expect(throws: ServerModel.Problem.self, "\(address)") { try await server.connect(address, token: "t") }
@@ -113,8 +115,7 @@ struct ServerSettingsTests {
         defer { task.cancel() }
         var waiting = ports.makeAsyncIterator()
         let port = try #require(await waiting.next())
-        let name = "mailkeeper-test-\(UUID().uuidString)", defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = UserDefaults(suiteName: root.appending(path: "settings").path)!
         let server = ServerModel(credentials: CredentialStore(backend: Memory()), defaults: defaults)
         try await server.connect("http://127.0.0.1:\(port)", token: token)
         try await test(server, hold)

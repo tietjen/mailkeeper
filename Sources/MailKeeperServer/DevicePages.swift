@@ -12,7 +12,7 @@ import MailKeeperKit
 ///
 ///     GET  /geraete             their devices, and a field for a code
 ///     GET  /geraete?code=…      which device asks, with „Freigeben“ and „Ablehnen“
-///     POST /geraete/freigeben   code, token
+///     POST /geraete/freigeben   code, token, seen=yes (the ticked box)
 ///     POST /geraete/ablehnen    code, token
 ///     POST /geraete/sperren     id, token
 ///
@@ -129,6 +129,10 @@ public struct DevicePages: Sendable {
         }
         switch action {
         case .approve:
+            guard fields["seen"] == "yes" else {
+                throw Refused(status: 400, reason: "not_ticked", title: "Häkchen fehlt",
+                              message: "Setze vor dem Freigeben das Häkchen, wenn der Code auf deinem Gerät steht. Steht er dort nicht, lehne ab.")
+            }
             entry.device = try await looking(up: person) {
                 do { return try await store.approve(code: value, person: person).id } catch DeviceError.unknownCode { return nil }
             }
@@ -242,15 +246,21 @@ public struct DevicePages: Sendable {
         <h1>„<bdi>\(Self.shown(name: name))</bdi>“ möchte deine Mails lesen.</h1>\
         <p>Gib es nur frei, wenn auf dem Gerät vor dir genau dieser Code steht: <strong class="code">\(HTMLText.escape(code))</strong>. </p>\
         <p>Hat dir jemand diesen Link geschickt, lehne ab.</p><div class="choice">\
-        \(button("Freigeben", .approve, "code", code, user: user, path: "freigeben"))\
+        \(button("Freigeben", .approve, "code", code, user: user, path: "freigeben", before: Self.tick))\
         \(button("Ablehnen", .deny, "code", code, user: user, path: "ablehnen"))</div>
         """ + signedIn(user))
     }
 
-    /// `label` is HTML already.
-    private func button(_ title: String, _ action: Action, _ field: String, _ value: String, user: String, path: String, label: String? = nil) -> String {
+    /// Whoever only followed someone's link has to say here that the code is in front of them. Off
+    /// after a reload too.
+    private static let tick = "<label class=\"tick\"><input type=\"checkbox\" name=\"seen\" value=\"yes\" required autocomplete=\"off\">"
+        + "Der Code steht auf meinem Gerät</label>"
+
+    /// `label` and `before` are HTML already.
+    private func button(_ title: String, _ action: Action, _ field: String, _ value: String, user: String, path: String,
+                        label: String? = nil, before: String = "") -> String {
         "<form method=\"post\" action=\"/geraete/\(path)\"><input type=\"hidden\" name=\"\(field)\" value=\"\(HTMLText.escape(value))\">"
-            + "<input type=\"hidden\" name=\"token\" value=\"\(formToken(user: user, action: action, value: value))\">"
+            + "<input type=\"hidden\" name=\"token\" value=\"\(formToken(user: user, action: action, value: value))\">" + before
             + "<button\(label.map { " aria-label=\"\($0)\"" } ?? "")>\(title)</button></form>"
     }
 
@@ -287,6 +297,8 @@ public struct DevicePages: Sendable {
     button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:10px 16px;min-height:44px;background:transparent}
     button{cursor:pointer;border-color:var(--accent);color:var(--accent)}.choice{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0}
     .choice form{flex:1 1 140px}.choice button{width:100%;font-weight:600}
+    .choice{align-items:flex-end}.tick{display:flex;gap:10px;align-items:center;min-height:44px;margin-bottom:8px;cursor:pointer}
+    .tick input{flex:none;width:22px;height:22px;min-height:0;margin:0;accent-color:var(--accent)}
     .ask{margin:8px 0}.ask div{display:flex;gap:12px;margin-top:4px}.ask input{flex:1;min-width:0}
     footer{color:var(--muted);font-size:.85em;margin-top:32px}
     """

@@ -195,6 +195,8 @@ bleiben Personen, Speicherorte, das Ziel in Paperless und der Schalter aus Absch
   von Webseiten, begrenzte Größen und Verbindungen.
 - *Nach dem Review geändert:* Freigabeseite und Geräte-Schnittstelle haben je einen eigenen Port statt eines
   Ports mit zwei Namen, siehe ADR-0022 (Entscheidung 9).
+- *Vor dem Go-Live ergänzt (TJ):* Auf der Seite steht vor „Freigeben“ ein Pflicht-Häkchen „Der Code steht auf
+  meinem Gerät“, und die App fragt, wessen Archiv sie laden soll, bevor sie etwas lädt.
 - Protokolliert werden Gerät, Aktion und Anzahl, nie Betreff oder Adressen.
 
 ### 8. Umzug eines lokalen Archivs
