@@ -29,10 +29,41 @@ struct ArchiveCopyMarkerTests {
     }
 
     @Test func anArchiveWithMailNeverBecomesACopy() async throws {
-        let root = tempDir().appending(path: "a")
-        let w = try ArchiveWriter(layout: try ArchiveLayout.open(at: root, create: true))
-        _ = try await w.ingest(sampleMessage(id: "<1@x>", subject: "s"), at: LocationInfo(account: "a", mailbox: "INBOX", uidValidity: 1, uid: 1))
-        #expect(throws: ArchiveError.self) { _ = try ArchiveLayout.createCopy(at: root, marker: marker) }
+        let layout = try ArchiveLayout.open(at: tempDir().appending(path: "a"), create: true)
+        try await fill(layout)  // its writer is gone: refused for the journal, not for the lock
+        #expect { try ArchiveLayout.createCopy(at: layout.root, marker: marker) } throws: { if case ArchiveError.invalid = $0 { true } else { false } }
+        #expect(try layout.copyMarker() == nil)
+    }
+
+    /// A writer that is open took the archive for an ordinary one and would go on journalling.
+    @Test func anArchiveInUseDoesNotBecomeACopy() async throws {
+        let layout = try ArchiveLayout.open(at: tempDir().appending(path: "a"), create: true)
+        let w = try ArchiveWriter(layout: layout)
+        #expect { try ArchiveLayout.createCopy(at: layout.root, marker: marker) } throws: { if case ArchiveError.locked = $0 { true } else { false } }
+        #expect(try layout.copyMarker() == nil)
+        try await w.register(AccountInfo(id: "a", kind: "imap", name: "a"))
+    }
+
+    @Test func whatIsWrittenIsReadBack() throws {
+        let layout = try ArchiveLayout.createCopy(at: tempDir().appending(path: "c"), marker: marker)
+        #expect(try layout.copyMarker() == marker)
+        // Only the marker itself: a crash while it is written must not leave a half copy.json.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: layout.tmpURL.path).isEmpty)
+    }
+
+    @Test func createdAgainForTheSamePersonItIsTheSameCopy() throws {
+        let root = tempDir().appending(path: "c")
+        let layout = try ArchiveLayout.createCopy(at: root, marker: marker)
+        try Data("{".utf8).write(to: layout.tmpURL.appending(path: "copy.json"))  // what a crash leaves
+        var again = marker
+        again.created += 60
+        _ = try ArchiveLayout.createCopy(at: root, marker: again)
+        #expect(try layout.copyMarker() == again)
+        for other in [CopyMarker(server: marker.server, person: "katja", created: marker.created),
+                      CopyMarker(server: "http://other.example.ziti:8731", person: "jan", created: marker.created)] {
+            #expect { try ArchiveLayout.createCopy(at: root, marker: other) } throws: { if case ArchiveError.invalid = $0 { true } else { false } }
+        }
+        #expect(try layout.copyMarker() == again)
     }
 
     @Test func detachedItIsAnOrdinaryArchiveAgain() async throws {
@@ -47,7 +78,10 @@ struct ArchiveCopyMarkerTests {
     @Test func aCopyWithMailStaysAsItIs() async throws {
         let layout = try ArchiveLayout.open(at: tempDir().appending(path: "m"), create: true)
         try await fill(layout)
-        try JSONEncoder().encode(marker).write(to: layout.root.appending(path: "copy.json"))
+        // createCopy refuses an archive with mail: the marker as it writes it
+        let written = try ArchiveLayout.createCopy(at: tempDir().appending(path: "c"), marker: marker)
+        try FileManager.default.copyItem(at: written.root.appending(path: "copy.json"), to: layout.root.appending(path: "copy.json"))
+        #expect(try layout.copyMarker() == marker)
         let w = try ArchiveWriter(layout: layout)
         let db = try Database(path: layout.indexURL.path)
         let ids = try db.query("SELECT identity FROM messages ORDER BY subject") { $0.text(0) ?? "" }

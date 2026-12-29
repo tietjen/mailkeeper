@@ -12206,6 +12206,16 @@
         }
       }
     },
+    "Dieser Ordner enthält schon die Kopie eines anderen Archivs (%@). Eine Kopie braucht einen leeren Ordner.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This folder already holds the copy of another archive (%@). A copy needs an empty folder."
+          }
+        }
+      }
+    },
     "Dieser Ordner enthält schon ein Archiv (%@). Eine Kopie braucht einen leeren Ordner.": {
       "localizations": {
         "en": {

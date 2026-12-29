@@ -32,16 +32,30 @@ extension ArchiveLayout {
     }
 
     /// A new copy, in a new or empty folder. An archive without journal files is accepted too:
-    /// that is what a crash between writing `archive.json` and `copy.json` leaves.
+    /// that is what a crash between writing `archive.json` and `copy.json` leaves. So is the copy
+    /// of the same archive as long as nothing was loaded: its marker is written again.
     public static func createCopy(at root: URL, marker: CopyMarker) throws -> ArchiveLayout {
         let layout = try open(at: root, create: true)
+        // Held until the marker is there: a writer open meanwhile would take the archive for an
+        // ordinary one and journal into the copy.
+        let lock = try ArchiveLock(layout)
+        defer { withExtendedLifetime(lock) {} }
         guard try !FileManager.default.subpathsOfDirectory(atPath: layout.journalURL.path).contains(where: { $0.hasSuffix(".jsonl") }) else {
             throw ArchiveError.invalid(String(localized: "Dieser Ordner enthält schon ein Archiv (\(root.path)). Eine Kopie braucht einen leeren Ordner."))
+        }
+        if let old = try layout.copyMarker(), old.server != marker.server || old.person != marker.person {
+            throw ArchiveError.invalid(String(localized: "Dieser Ordner enthält schon die Kopie eines anderen Archivs (\(root.path)). Eine Kopie braucht einen leeren Ordner."))
         }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try writeDurably(try encoder.encode(marker), to: layout.copyMarkerURL)
+        // Renamed into place: a half-written marker would make the folder unusable for good.
+        layout.removeTemporaryFiles()
+        let staged = layout.tmpURL.appending(path: "copy.json")
+        try writeDurably(try encoder.encode(marker), to: staged)
+        guard rename(staged.path, layout.copyMarkerURL.path) == 0 else {
+            throw ArchiveError.io("rename: \(String(cString: strerror(errno)))", path: layout.copyMarkerURL.path)
+        }
         fsyncDirectory(root)
         return layout
     }
