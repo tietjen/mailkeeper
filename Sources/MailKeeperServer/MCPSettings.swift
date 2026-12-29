@@ -36,7 +36,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         /// Loopback only (`127.0.0.1:8090`): the proxy in the same pod is the only way in, and
         /// only through it is the user header trustworthy.
         public var listen: String
-        /// The public name, without a port (`mail.dev.paranoidsecurity.de`): the `Host` the
+        /// The public name, without a port (`mail.home-server.example.org`): the `Host` the
         /// view accepts and the host of the links it hands out.
         public var host: String
         /// The header the proxy puts the LLDAP name in.
@@ -44,7 +44,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
         /// The secret the proxy sends as Basic password: loopback is shared by every container of
         /// the pod, the header alone would let any of them pass as anyone.
         public var proxySecretFile: String
-        /// Paperless' address for people (`https://paperless.dev.paranoidsecurity.de`): an
+        /// Paperless' address for people (`https://paperless.home-server.example.org`): an
         /// attachment Paperless holds gets a link to its document (ADR-0019). Needs the paperless
         /// section, whose upload record says which document holds which file.
         public var paperlessURL: String?
@@ -253,7 +253,7 @@ public struct MCPSettings: Decodable, Sendable, Equatable {
             }
             guard web.host.range(of: #"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"#,
                                  options: .regularExpression) != nil else {
-                throw ConfigError("mcp.web: host must be a lower-case DNS name without port, e.g. mail.dev.paranoidsecurity.de")
+                throw ConfigError("mcp.web: host must be a lower-case DNS name without port, e.g. mail.home-server.example.org")
             }
             guard web.userHeader.range(of: #"^[A-Za-z][A-Za-z0-9-]{0,63}$"#, options: .regularExpression) != nil,
                   !["host", "authorization", "cookie"].contains(web.userHeader.lowercased()) else {

@@ -12,6 +12,7 @@ vollständig — auch dort, wo die Antwort unbequem ist.
 | KI-Anfragen | zu **deinem** Endpunkt, oder nirgendwohin (Modell auf dem Mac) |
 | Einbettungen | zu deinem Endpunkt |
 | Google-Anmeldung | zu Google — die Anmeldung läuft in deinem Browser; danach bei jedem Abruf eine Token-Erneuerung, beim Entfernen des Kontos der Widerruf |
+| Eigenen Server einrichten | zu **deinem** MailKeeper-Server, nur wenn du einen verbindest: sein Token, die Kontoeinstellungen und die Passwörter, die du dort einträgst ([Kapitel 11](11-server.md)) |
 | Abmelden vom Newsletter | zum Abmeldeziel, auf deinen Klick |
 | Updates suchen | zu GitHub, wo der Update-Katalog liegt — **erst wenn du zugestimmt hast**: MailKeeper fragt beim zweiten Start, ob es selbst nachsehen darf, und „Nach Updates suchen …“ im Menü fragt jedes Mal du selbst |
 | Telemetrie, Absturzberichte, Nutzungsstatistik | **gibt es nicht** |
@@ -49,7 +50,7 @@ was `mkctl` getan hat. Den Pfad zum Prüfprotokoll nennt MailKeeper auch selbst,
 jedes Auftrags.
 
 Und der **Schlüsselbund**: Passwörter, Google-Refresh-Tokens, das Google-Client-Secret,
-API-Schlüssel. Nie im Archiv.
+API-Schlüssel, das Token deines MailKeeper-Servers. Nie im Archiv.
 
 ### Das Archiv ist nicht verschlüsselt
 
@@ -91,7 +92,7 @@ Verhalten des Programms, keine Zusicherung des Systems. Nachlesen lässt es sich
 
 **HTTP nur für `localhost` und `.ziti`.** Das prüft MailKeeper selbst und lehnt beim Sichern
 alles andere ab; Apples Transportsicherheit allein wäre großzügiger und ließe auch Klartext ins
-lokale Netz zu. Jeder andere KI-Endpunkt braucht also HTTPS.
+lokale Netz zu. Jeder andere KI-Endpunkt und jeder andere MailKeeper-Server braucht also HTTPS.
 
 **Text aus PDFs** gewinnt ein eigener XPC-Dienst, der selbst in einer Sandbox sitzt, kein Netz
 hat und keine Dateien sieht. PDF-Parser sind historisch eine beliebte Angriffsfläche; ein

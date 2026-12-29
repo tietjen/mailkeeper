@@ -3,7 +3,9 @@
 Diese Datei hält fest, was sich für Benutzerinnen und Benutzer ändert. Die Entscheidungen
 dahinter stehen in [docs/adr/](docs/adr/).
 
-## [Unveröffentlicht]
+## [0.4.0] — 2026-12-29
+
+Einen eigenen MailKeeper-Server aus der App einrichten, und weniger Last in iCloud Drive.
 
 - **Einstellungen › Server:** Wer einen eigenen MailKeeper-Server (`mailkeeperd`) betreibt,
   richtet ihn jetzt in der App ein: Konten je Person, welche Ordner er abruft und welche Anhänge
@@ -13,8 +15,9 @@ dahinter stehen in [docs/adr/](docs/adr/).
   [Kapitel 11](docs/handbuch/11-server.md) des Handbuchs.
 - **Weniger Last in iCloud Drive:** Neue Archive legen ihre Mails in höchstens 256 Unterordnern ab
   statt fast jede in einem eigenen. Das spart beim Abruf rund ein Drittel der Rechenzeit, die
-  macOS fürs Hochladen braucht. Vorhandene Archive funktionieren unverändert weiter. Ein neues
-  Archiv lässt sich mit Version 0.3.2 und älter nicht öffnen. Was ein Archiv in iCloud Drive bedeutet, steht in
+  macOS fürs Hochladen braucht. Vorhandene Archive funktionieren unverändert weiter. Ein **neu
+  angelegtes** Archiv lässt sich mit Version 0.3.2 und älter nicht öffnen: Nutzt du es an mehreren
+  Macs, aktualisiere erst alle. Was ein Archiv in iCloud Drive bedeutet, steht in
   [Kapitel 1](docs/handbuch/01-archiv-einrichten.md#in-icloud-drive).
 
 ## [0.3.2] — 2026-11-23

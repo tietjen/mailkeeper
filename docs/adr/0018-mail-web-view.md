@@ -70,9 +70,9 @@ content (ADR-0003: the app shows it with no scripts and no network).
 6. **`deep_link`:** with `mcp.web` set, the connector's items carry
    `https://<host>/m/<identity>` instead of `mid:` — Kastelain's links become clickable. Phase 4
    writes the same link into Paperless (`MailWebView.link`).
-7. **Reach:** `mail.dev.paranoidsecurity.de` → Traefik (TLS, LE wildcard) → a Service on the
+7. **Reach:** `mail.home-server.example.org` → Traefik (TLS, LE wildcard) → a Service on the
    sidecar's port. Blocky maps the name to Traefik in the LAN; a Ziti service `mail-web`
-   (intercept `mail.dev.paranoidsecurity.de:443` → Traefik) is bound by the pod's `ziti-host`
+   (intercept `mail.home-server.example.org:443` → Traefik) is bound by the pod's `ziti-host`
    sidecar, dial `#dev`, `#mobile` — the family comes through IAM with Phase 6.
 8. **Logging:** one line per request, `web: <view|attachment|home|-> user=<u> status=<n> ms=<n>
    result=<ok|code>`, values outside `[A-Za-z0-9._:@-]{1,80}` dropped. Never the path: it holds

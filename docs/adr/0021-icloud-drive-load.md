@@ -1,6 +1,6 @@
 # ADR-0021: Archives in iCloud Drive — one folder level for blobs (format 2)
 
-- Status: proposed (2026-12-24)
+- Status: accepted (merged 2026-12-24, first shipped in 0.4.0)
 - Deciders: TJ
 
 ## Context

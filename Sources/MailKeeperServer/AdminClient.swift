@@ -29,6 +29,8 @@ public struct AdminClient: Sendable {
         settings.urlCache = nil
         settings.httpCookieStorage = nil
         settings.httpShouldSetCookies = false
+        // Over http (….ziti, this Mac) a system proxy would read the token and the passwords.
+        if base.scheme == "http" { settings.connectionProxyDictionary = [:] }
         settings.timeoutIntervalForRequest = 60  // a folder list or a preview takes a while
         session = URLSession(configuration: settings, delegate: PaperlessClient.NoRedirects(), delegateQueue: nil)
     }

@@ -45,7 +45,7 @@ public struct MailWebView: Sendable {
     let shortLinks: ShortLinks
 
     /// `users`: LLDAP name → person (the mcp section's map). `host`: the public name, without a
-    /// port (`mail.dev.paranoidsecurity.de`). `userHeader`: where the proxy puts the LLDAP name.
+    /// port (`mail.home-server.example.org`). `userHeader`: where the proxy puts the LLDAP name.
     /// `proxySecret`: what the proxy sends as the Basic password (at least 32 characters).
     public init(archives: ArchiveAccess, users: [String: String], host: String,
                 userHeader: String = "X-Forwarded-Preferred-Username", proxySecret: String, timeZone: TimeZone,
