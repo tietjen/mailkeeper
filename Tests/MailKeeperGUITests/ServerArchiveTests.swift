@@ -575,8 +575,7 @@ struct ServerArchiveTests {
         #expect(next.serverArchive.state.onlyHere == 1 && next.serverArchive.state.notice == 1)
         // and a mail that is back on the server is not only here any more
         try await server.add("weg@example.org", "Weg", uid: 9)
-        try await until("back") { next.serverArchive.state.onlyHere == 0 && next.serverArchive.state.notice == 0 }
-        #expect(next.stats?.messages == 4)
+        try await until("back") { next.serverArchive.state.onlyHere == 0 && next.serverArchive.state.notice == 0 && next.stats?.messages == 4 }
         await next.serverArchive.stop()
     }
 

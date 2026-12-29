@@ -412,15 +412,16 @@ final class ServerArchiveModel {
         if verifies { wanted.remove(.verify) }
         if rebuilds { wanted.remove(.rebuild) }
         lastRun = .now
-        if case .success = done.result { isLookedAt = true } else if done.holes != nil { isLookedAt = true }
         if let text = done.checked, !Task.isCancelled { checked = text }
         switch done.result {
         case .success(let outcome):
+            isLookedAt = true
             let isNews = outcome.loaded > 0 || rebuilds || outcome.setAside != nil || !isSame(outcome.manifest)
             manifest = outcome.manifest
             noteReached()
             if isNews { app.refresh() }
         case .failure(let error):
+            if done.holes != nil { isLookedAt = true }
             remember { state in
                 guard let holes = done.holes else { return }
                 state.isIncomplete = state.isIncomplete || holes.isIncomplete
@@ -439,7 +440,7 @@ final class ServerArchiveModel {
     /// numbers are totals. False: another archive is open by now, and nothing was noted.
     private func take(_ outcome: ArchiveSync.Outcome, for root: URL) -> Bool {
         guard root == self.root else { return false }
-        pass += 1  // a step of its progress that arrives now must not call the copy incomplete again
+        (pass, progress) = (pass + 1, nil)  // a step that arrives now must not call the copy incomplete again
         remember {
             $0.accounts = outcome.manifest.accounts
             $0.lastPass = Date()
