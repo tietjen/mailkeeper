@@ -393,8 +393,8 @@ extension ArchiveWriter {
     }
 
     /// `<folder>/<yyyy-mm>.jsonl` as `Journal` writes it. The name comes from the server and
-    /// becomes a path: nothing else passes.
-    private static func isJournalFile(_ name: String) -> Bool {
+    /// becomes a path: nothing else passes. The server offers only what passes here.
+    public static func isJournalFile(_ name: String) -> Bool {
         let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2, !parts[0].isEmpty, !parts[0].hasPrefix("."), Journal.safeComponent(parts[0]) == parts[0] else { return false }
         let month = Array(parts[1].utf8)

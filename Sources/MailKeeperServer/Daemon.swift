@@ -24,15 +24,16 @@ public struct Daemon: Sendable {
     }
 
     /// Every declared account once, people one after the other. The status file is written
-    /// before and after each account. Returns whether every account got through.
+    /// before and after each account. Returns whether every account got through. `only`: just these
+    /// people; what the status file says about the others stays.
     @discardableResult
-    public func runOnce() async -> Bool {
+    public func runOnce(only: Set<String>? = nil) async -> Bool {
         let statusURL = URL(fileURLWithPath: config.statusFile)
         var status = ServerStatus.load(from: statusURL)
         status.keep(only: Set(config.people.flatMap { person in person.accounts.map { "\(person.id)/\($0.id)" } }),
                     exports: config.paperless == nil ? [] : Set(config.people.filter { $0.paperless != nil }.map(\.id)))
         var clean = true
-        for person in config.people {
+        for person in config.people where only?.contains(person.id) ?? true {
             do {
                 clean = try await run(person, status: &status, statusURL: statusURL) && clean
             } catch {

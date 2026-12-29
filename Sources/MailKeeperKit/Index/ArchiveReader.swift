@@ -312,6 +312,22 @@ public final class ArchiveReader {
         return out
     }
 
+    /// Which mailboxes are spam, sent, trash …, as the servers said: account → mailbox → roles.
+    /// Not in the journal, so a copy of the archive gets them from here (`setMailboxRoles`).
+    public func mailboxRoles() throws -> [String: [String: [String]]] {
+        var out: [String: [String: [String]]] = [:]
+        try db.forEach("SELECT account_id, mailbox, roles FROM mailbox_roles") { row in
+            out[row.text(0) ?? "", default: [:]][row.text(1) ?? ""] = (row.text(2) ?? "").split(separator: " ").map(String.init)
+        }
+        return out
+    }
+
+    /// Which message a mail file belongs to; nil if the index does not know the file.
+    public func identity(ofBlob sha: String) throws -> String? {
+        try db.queryOne("SELECT m.identity FROM message_blobs b JOIN messages m ON m.id = b.message_id WHERE b.sha256 = ?",
+                        [.text(sha)]) { $0.text(0) } ?? nil
+    }
+
     /// Ordered message ids for a filter (8 bytes per row; the list view pages rows by id).
     public func messageIDs(_ filter: MessageFilter, sort: MessageSort = .date, ascending: Bool = false) throws -> [Int64] {
         let (whereClause, params) = try Self.whereClause(filter)
