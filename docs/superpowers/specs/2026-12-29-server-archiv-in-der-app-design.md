@@ -1,6 +1,6 @@
 # Entwurf: Das Server-Archiv in der App
 
-- Stand: 2026-12-29, Entwurf zur Freigabe
+- Stand: 2026-12-29, freigegeben von TJ
 - Entscheider: TJ
 - Baut auf: ADR-0001 (Archivformat), 0002 (IMAP), 0006 (Löschen), 0011 (Ablage), 0015 (`mailkeeperd`),
   0017 (`mailkeeper-mcp`), 0019 (Paperless), 0020 (Admin-API)
