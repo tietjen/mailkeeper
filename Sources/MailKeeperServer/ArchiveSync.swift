@@ -26,9 +26,12 @@ public struct ArchiveSync: Sendable {
         public var missing: Int
         /// The folder with this copy's old journal, if the server's was another one (a server from a
         /// backup). Also when an earlier run set it aside, but did not get through; the latest of several.
+        /// Every run says so again until the caller has noted it and called `ArchiveWriter.forgetSetAside`:
+        /// done here, a crash in between would lose it.
         public var setAside: String?
-        /// Mails that are here, but no longer in the server's archive, and were not deleted there.
-        public var onlyHere: Int
+        /// Mails that are here, but no longer in the server's archive, and were not deleted there: all of
+        /// them, from every journal ever set aside, as of now. nil: one of those could not be read.
+        public var onlyHere: Int?
     }
 
     public enum Problem: Error, Equatable, CustomStringConvertible {
@@ -153,8 +156,8 @@ public struct ArchiveSync: Sendable {
 
         let missing = try await writer.copyCounts().missing
         let asides = try await writer.journalsSetAside()
-        let onlyHere = asides.isEmpty ? 0 : try await writer.mailsOnly(in: asides)
-        if !asides.isEmpty { try await writer.forgetSetAside() }
+        // Counted anew each time: what comes back to the server no longer counts.
+        let onlyHere = try? await writer.mailsOnly(in: writer.layout.keptJournals())
         return Outcome(manifest: manifest, loaded: pass.loaded, missing: missing, setAside: asides.last, onlyHere: onlyHere)
     }
 

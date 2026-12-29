@@ -354,6 +354,8 @@ extension ArchiveWriter {
 
     // MARK: Starting over
 
+    static let asidePrefix = "journal-"
+
     /// Empties the index; mails and their identities stay. With a name the journal is kept in that
     /// folder and the server's is loaded from its beginning (it is not the one this copy knew).
     /// Without, the journal here is read anew.
@@ -364,7 +366,7 @@ extension ArchiveWriter {
             return try requeueJournal()
         }
         let aside = layout.root.appending(path: name)
-        guard name.hasPrefix("journal-"), Journal.safeComponent(name) == name, !FileManager.default.fileExists(atPath: aside.path) else {
+        guard name.hasPrefix(Self.asidePrefix), Journal.safeComponent(name) == name, !FileManager.default.fileExists(atPath: aside.path) else {
             throw ArchiveError.io("journal folder name", path: aside.path)
         }
         try db.run("INSERT OR IGNORE INTO copy_aside(name) VALUES (?)", [.text(name)])  // before: a crash must not hide it
@@ -390,13 +392,15 @@ extension ArchiveWriter {
     }
 
     /// How many mails are here only because of these journals: the server's, once it is here
-    /// completely, neither has them nor says they were deleted.
+    /// completely, neither has them nor says they were deleted. Asked for all that lie here
+    /// (`ArchiveLayout.keptJournals`), it is the total, whoever was told what before.
     public func mailsOnly(in asides: [String]) throws -> Int {
         try requireCopy()
         let decoder = JSONDecoder()
         var old: Set<String> = []
         for folder in asides.map({ layout.root.appending(path: $0) }) {
-            for file in Self.journalFiles(in: folder) {
+            // Throws for a folder that cannot be read: that is not one without mails.
+            for file in try FileManager.default.subpathsOfDirectory(atPath: folder.path) where Self.isJournalFile(file) {
                 for line in try readFile(folder.appending(path: file).path).split(separator: 0x0A) {
                     guard let event = try? decoder.decode(JournalEvent.self, from: Data(line)), event.kind == .seen, let sha = event.sha256,
                           BlobStore.isValidSHA(sha) else { continue }
@@ -412,7 +416,7 @@ extension ArchiveWriter {
         }.count
     }
 
-    /// The person was told. The folders stay.
+    /// The number of mails that are only here is noted. The folders stay.
     public func forgetSetAside() throws {
         try requireCopy()
         try db.run("DELETE FROM copy_aside")
@@ -527,6 +531,11 @@ extension ArchiveWriter {
 }
 
 extension ArchiveLayout {
+    /// The folders of all journals this copy ever set aside, the oldest first.
+    public func keptJournals() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(ArchiveWriter.asidePrefix) }.sorted()
+    }
+
     /// Whether a copy has set its journal aside and the server's is not here completely yet: some of its
     /// mails may be nowhere else. Needs no writer. True if the index does not say.
     public func hasJournalSetAside() -> Bool {

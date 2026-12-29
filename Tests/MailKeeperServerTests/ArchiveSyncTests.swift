@@ -422,9 +422,15 @@ struct ArchiveSyncTests {
         for key in theirs.keys.sorted() { #expect(mine[key] == theirs[key], "\(key)") }
         #expect(server.askedMails.count == (goesOn ? 1 : 0))  // the rest is here
 
-        // said once
+        // The app ends before it has noted that: said again, and not twice as many.
+        let again = try await copy.run()
+        #expect(again.setAside == name && again.onlyHere == expected)
+        try await copy.writer.forgetSetAside()
         let next = try await copy.run()
-        #expect(next.setAside == nil && next.onlyHere == 0)
+        #expect(next.setAside == nil && next.onlyHere == expected)
+        // one that comes back no longer counts
+        try await server.add(mail("x@example.org", subject: "X"), uid: 50)
+        #expect(try await copy.run().onlyHere == expected - 1)
     }
 
     /// The person has to hear of it even if the line breaks before the run is through.
@@ -698,6 +704,7 @@ struct ArchiveSyncTests {
         let outcome = try await sync.run { _ in }
         #expect((outcome.setAside != nil) == (how == .checksums) && outcome.onlyHere == 0 && outcome.missing == 0)
         try copy.isLike(server)
+        try await copy.writer.forgetSetAside()
         #expect(try await copy.run().setAside == nil)
     }
 

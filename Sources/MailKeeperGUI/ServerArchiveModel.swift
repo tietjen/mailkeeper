@@ -17,10 +17,11 @@ final class ServerArchiveModel {
         var lastPass: Date?
         /// Mails wait, or the server could not deliver some.
         var isIncomplete = true
-        /// Mails kept from journals that were set aside: the server has none of them.
-        var onlyHere = 0
-        /// A journal was set aside and the server's is not complete yet: some mails may be only here,
-        /// how many is not known. (Optional: an earlier build did not write it.)
+        /// Mails kept from journals that were set aside: the server has none of them. The total as last
+        /// counted; nil: never counted.
+        var onlyHere: Int?
+        /// A journal was set aside and the server's is not complete yet, or could not be read: some mails
+        /// may be only here, how many is not known. (Optional: an earlier build did not write it.)
         var mayHoldMore: Bool?
         /// The server's archive was older than the copy, with that many mails only here — until the
         /// person has closed the notice.
@@ -152,8 +153,9 @@ final class ServerArchiveModel {
             ? String(localized: "Gelöscht wird der Ordner „\(folder)“ mit allen Mails darin. Auf dem Server bleibt alles, wie es ist.")
             : String(localized: "Gelöscht wird der Ordner „\(folder)“ mit \(mails.formatted()) Mails auf diesem Mac. Auf dem Server bleibt alles, wie es ist.")
         if mayHoldMore { text += " " + String(localized: "Der Abgleich ist noch nicht fertig: Manche Mails gibt es vielleicht nur noch hier. Sie sind danach weg.") }
-        if state.onlyHere == 1 { text += " " + String(localized: "1 Mail gibt es nur noch hier. Sie ist danach weg.") }
-        if state.onlyHere > 1 { text += " " + String(localized: "\(state.onlyHere.formatted()) Mails gibt es nur noch hier. Sie sind danach weg.") }
+        let onlyHere = state.onlyHere ?? 0
+        if onlyHere == 1 { text += " " + String(localized: "1 Mail gibt es nur noch hier. Sie ist danach weg.") }
+        if onlyHere > 1 { text += " " + String(localized: "\(onlyHere.formatted()) Mails gibt es nur noch hier. Sie sind danach weg.") }
         return text
     }
 
@@ -170,7 +172,12 @@ final class ServerArchiveModel {
         self.marker = marker
         state = self.root.flatMap(remembered) ?? Remembered()
         // The copy itself knows better than what was noted: the app may have ended in the middle.
-        if let root = self.root, (try? ArchiveLayout.openExisting(at: root))?.hasJournalSetAside() ?? true { noteSetAside() }
+        if let root = self.root {
+            let layout = try? ArchiveLayout.openExisting(at: root)
+            if layout?.hasJournalSetAside() ?? true { noteSetAside() }
+            // Nor is a missing number none. The first pass counts, with or without the server.
+            if state.onlyHere == nil, (try? layout?.keptJournals())?.isEmpty != true { remember { $0.mayHoldMore = true } }
+        }
         (progress, manifest, trouble, troubleUntil, checked) = (nil, nil, nil, nil, nil)
         isLookedAt = false
         (isUnreachable, isRevoked, isFetching, isWorking) = (false, false, false, false)
@@ -319,11 +326,14 @@ final class ServerArchiveModel {
         /// A journal was set aside, and no pass got through since then. What the copy had until then is
         /// on this disk, but maybe neither in its list nor in a queue.
         var hasAside: Bool
+        /// Of all journals ever set aside, whatever was noted about them.
+        var onlyHere: Int
 
         init(of writer: ArchiveWriter) async throws {
             let counts = try await writer.copyCounts()
             hasAside = try await !writer.journalsSetAside().isEmpty
             isIncomplete = hasAside || counts.waiting + counts.missing > 0
+            onlyHere = try await writer.mailsOnly(in: writer.layout.keptJournals())
         }
     }
 
@@ -365,7 +375,7 @@ final class ServerArchiveModel {
         }
         let done: Pass?
         do {
-            done = try await app.withCopyWriter(root) { [rebuilds] writer in
+            done = try await app.withCopyWriter(root) { [weak self, rebuilds] writer in
                 var damaged: Int?
                 if verifies {
                     let shas = try await writer.verifyBlobs()
@@ -375,10 +385,12 @@ final class ServerArchiveModel {
                 var sync = ArchiveSync(client: client, writer: writer, marker: marker) { Self.freeSpace(root) }
                 sync.startsOver = startsOver
                 if rebuilds { try await sync.readAnew() }
-                var pass: Pass
-                do { pass = Pass(result: .success(try await sync.run(progress: show)), damaged: damaged) } catch { pass = Pass(result: .failure(error), damaged: damaged) }
-                pass.holes = try? await Holes(of: writer)
-                return pass
+                do {
+                    let outcome = try await sync.run(progress: show)
+                    // Noted first: only then may the copy forget that there is something to tell.
+                    if await self?.take(outcome, for: root) == true, outcome.setAside != nil { try await writer.forgetSetAside() }
+                    return Pass(result: .success(outcome), damaged: damaged)
+                } catch { return Pass(result: .failure(error), damaged: damaged, holes: try? await Holes(of: writer)) }
             }
         } catch { done = Pass(result: .failure(error)) }
         guard let done else { return false }  // the wishes stay
@@ -388,22 +400,12 @@ final class ServerArchiveModel {
         if verifies { wanted.remove(.verify) }
         if rebuilds { wanted.remove(.rebuild) }
         lastRun = .now
-        if done.holes != nil { isLookedAt = true }
+        if case .success = done.result { isLookedAt = true } else if done.holes != nil { isLookedAt = true }
         if let damaged = done.damaged, !Task.isCancelled { checked = Self.checkedText(damaged) }
         switch done.result {
         case .success(let outcome):
             let isNews = outcome.loaded > 0 || rebuilds || outcome.setAside != nil || !isSame(outcome.manifest)
             manifest = outcome.manifest
-            remember {
-                $0.accounts = outcome.manifest.accounts
-                $0.lastPass = Date()
-                $0.isIncomplete = outcome.missing > 0
-                $0.mayHoldMore = nil
-                if outcome.setAside != nil {
-                    $0.onlyHere += outcome.onlyHere
-                    $0.notice = ($0.notice ?? 0) + outcome.onlyHere
-                }
-            }
             noteReached()
             if isNews { app.refresh() }
         case .failure(let error):
@@ -411,6 +413,7 @@ final class ServerArchiveModel {
                 guard let holes = done.holes else { return }
                 state.isIncomplete = state.isIncomplete || holes.isIncomplete
                 state.mayHoldMore = holes.hasAside ? true : nil
+                if !holes.hasAside { state.onlyHere = holes.onlyHere }  // before the server's journal is here it would be too much
             }
             manifest = nil
             note(error)
@@ -418,6 +421,23 @@ final class ServerArchiveModel {
         }
         app.startTextIndexing()
         return true
+    }
+
+    /// What a pass that got through says about the copy. Again after a crash, it says the same: the
+    /// numbers are totals. False: another archive is open by now, and nothing was noted.
+    private func take(_ outcome: ArchiveSync.Outcome, for root: URL) -> Bool {
+        guard root == self.root else { return false }
+        pass += 1  // a step of its progress that arrives now must not call the copy incomplete again
+        remember {
+            $0.accounts = outcome.manifest.accounts
+            $0.lastPass = Date()
+            $0.isIncomplete = outcome.missing > 0
+            $0.mayHoldMore = outcome.onlyHere == nil ? true : nil
+            guard let onlyHere = outcome.onlyHere else { return }
+            $0.onlyHere = onlyHere
+            if outcome.setAside != nil || $0.notice != nil { $0.notice = onlyHere }
+        }
+        return outcome.onlyHere != nil
     }
 
     /// While the server cannot deliver some mails, they are asked for again, but not every minute.
@@ -594,7 +614,7 @@ final class ServerArchiveModel {
     /// Whether „Kopie behalten“ is on offer: an archive with holes is none to go on with.
     var canKeep: Bool { !state.isIncomplete && state.lastPass != nil }
 
-    var loss: Loss { Loss(mayHoldMore: state.mayHoldMore == true, onlyHere: state.onlyHere) }
+    var loss: Loss { Loss(mayHoldMore: state.mayHoldMore == true, onlyHere: state.onlyHere ?? 0) }
 
     /// `knowing`: what the person was told would be lost, when they decided to delete.
     func disconnect(_ how: Leaving, knowing: Loss = Loss(), evenIfUnreachable: Bool = false) async throws -> Left {
@@ -630,10 +650,13 @@ final class ServerArchiveModel {
             do {
                 guard let holes = try await app.withCopyWriter(root, { try await Holes(of: $0) }) else { throw isBusy }
                 mayHoldMore = holes.hasAside
-            } catch let busy as Problem { throw busy } catch { mayHoldMore = true }  // unread is not empty
-            if mayHoldMore { noteSetAside() }
+                if mayHoldMore { noteSetAside() } else { remember { ($0.onlyHere, $0.mayHoldMore) = (holes.onlyHere, nil) } }
+            } catch let busy as Problem { throw busy } catch {
+                mayHoldMore = true  // unread is not empty
+                remember { $0.mayHoldMore = true }
+            }
             // Who was told that some mails may go has been told enough; otherwise the number counts.
-            guard knowing.mayHoldMore || (!mayHoldMore && state.onlyHere <= knowing.onlyHere) else { return .moreToLose }
+            guard knowing.mayHoldMore || (!mayHoldMore && loss.onlyHere <= knowing.onlyHere) else { return .moreToLose }
         }
         if let token = try credentials.secret(key: Self.secretKey(address)), let client = ArchiveClient(address: address, token: token) {
             defer { client.close() }

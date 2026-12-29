@@ -367,7 +367,7 @@ struct ServerArchiveTests {
         try await until("loaded") { app.stats?.messages == 3 && app.serverArchive.canKeep }
         await app.serverArchive.stop()
         let copy = try #require(app.archiveRoot)
-        try await ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy)).resetCopy(settingJournalAsideAs: "journal-20261229T120000Z")
+        try await Self.writer(of: copy).resetCopy(settingJournalAsideAs: "journal-20261229T120000Z")
         server.answer(503)
         // at once: the first pass has seen nothing yet
         let next = world.app()
@@ -444,7 +444,7 @@ struct ServerArchiveTests {
         try await until("loaded") { app.stats?.messages == 3 && app.serverArchive.canKeep }
         await app.serverArchive.stop()
         let copy = try #require(app.archiveRoot)
-        try await ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy)).resetCopy(settingJournalAsideAs: "journal-20261229T120000Z")
+        try await Self.writer(of: copy).resetCopy(settingJournalAsideAs: "journal-20261229T120000Z")
         server.answer(503)
         let next = world.app(), archive = next.serverArchive
         #expect(archive.loss.mayHoldMore && archive.state.isIncomplete && !archive.canKeep)
@@ -465,12 +465,78 @@ struct ServerArchiveTests {
         try await until("loaded") { archive.canKeep }
         let copy = try #require(app.archiveRoot)
         await archive.stop()
-        let other = try ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy))  // holds the lock
+        let other = try await Self.writer(of: copy)  // holds the lock
         #expect(try await archive.disconnect(.delete) == .moreToLose)
         #expect(FileManager.default.fileExists(atPath: copy.path) && archive.isConnected && archive.loss.mayHoldMore)
+        #expect(!archive.state.isIncomplete && archive.canKeep)  // about that nothing was learned
         #expect(try await archive.disconnect(.delete, knowing: archive.loss) == .done)
         #expect(!FileManager.default.fileExists(atPath: copy.path))
         withExtendedLifetime(other) {}
+    }
+
+    /// The app ended before it could note the number, or its settings are gone: the copy still knows.
+    @Test(arguments: [true, false])
+    func aLossNobodyNotedIsFound(entryIsGone: Bool) async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        let copy = try await setAside(server, app)
+        await app.serverArchive.stop()
+        if entryIsGone { world.defaults.removeObject(forKey: "serverArchives") } else {
+            try world.edit(copy) { $0["onlyHere"] = 0; $0["notice"] = nil }
+        }
+        server.answer(503)
+        let next = world.app(pace: World.slow), archive = next.serverArchive
+        if entryIsGone { #expect(archive.loss.mayHoldMore) }  // no number is not none
+        // whatever was told: the number counts, and it is known now
+        #expect(try await archive.disconnect(.delete, knowing: .init(), evenIfUnreachable: true) == .moreToLose)
+        #expect(FileManager.default.fileExists(atPath: copy.path) && archive.isConnected && archive.loss == .init(mayHoldMore: false, onlyHere: 1))
+        #expect(try await archive.disconnect(.delete, knowing: archive.loss, evenIfUnreachable: true) == .done)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    /// The app ended after it had noted the number, before the copy forgot that it was asked for.
+    @Test func aLossIsNotCountedTwice() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        let copy = try await setAside(server, app)
+        await app.serverArchive.stop()
+        let layout = try ArchiveLayout.openExisting(at: copy)
+        #expect(!layout.hasJournalSetAside())
+        let name = try #require(Self.asides(copy).first)
+        try Database(path: layout.indexURL.path).run("INSERT INTO copy_aside(name) VALUES (?)", [.text(name)])
+        let next = world.app()
+        try await until("noted") { !layout.hasJournalSetAside() }
+        #expect(next.serverArchive.state.onlyHere == 1 && next.serverArchive.state.notice == 1)
+        // and a mail that is back on the server is not only here any more
+        try await server.add("weg@example.org", "Weg", uid: 9)
+        try await until("back") { next.serverArchive.state.onlyHere == 0 && next.serverArchive.state.notice == 0 }
+        #expect(next.stats?.messages == 4)
+        await next.serverArchive.stop()
+    }
+
+    /// A copy of four mails, one of which the server no longer has. Returns where it lies.
+    private func setAside(_ server: Server, _ app: AppModel) async throws -> URL {
+        try server.backUp()
+        try await server.add("weg@example.org", "Weg", uid: 9)
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 4 && app.serverArchive.canKeep }
+        try server.restore()
+        try await until("noticed") { app.serverArchive.state.notice == 1 }
+        return try #require(app.archiveRoot)
+    }
+
+    /// After a pass the app fills its own index, and has the archive for a moment longer.
+    private static func writer(of copy: URL) async throws -> ArchiveWriter {
+        for _ in 0..<200 {
+            do { return try ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy)) } catch ArchiveError.locked { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        throw ArchiveError.locked(path: copy.path)
     }
 
     private static func asides(_ copy: URL) -> [String] {
@@ -744,6 +810,17 @@ private struct World {
         AppModel(defaults: UserDefaults(suiteName: suite)!, credentials: CredentialStore(backend: secrets),
                  environment: ["MAILKEEPER_ARCHIVE": (archive ?? root.appending(path: "local-archive")).path], bundleID: bundleID,
                  pace: pace, deviceName: "Mac von Jan")
+    }
+
+    /// Changes what the app has noted about a copy.
+    func edit(_ copy: URL, _ change: (inout [String: Any]) -> Void) throws {
+        let key = ServerArchiveModel.place(copy)
+        var all = defaults.dictionary(forKey: "serverArchives") ?? [:]
+        let old = try #require(all[key] as? Data)
+        var entry = try #require(try JSONSerialization.jsonObject(with: old) as? [String: Any])
+        change(&entry)
+        all[key] = try JSONSerialization.data(withJSONObject: entry)
+        defaults.set(all, forKey: "serverArchives")
     }
 
     func remove() {
