@@ -24,8 +24,9 @@ struct ServerArchiveSection: View {
     let archive: ServerArchiveModel
     @State private var address = ""
     @State private var isAsking = false
-    @State private var isDeleting = false
-    @State private var stillApproved: (device: String, how: ServerArchiveModel.Leaving)?
+    /// What the dialog says, and what of that would be lost: it stays while the copy goes on changing.
+    @State private var deleting: (text: String, loss: ServerArchiveModel.Loss)?
+    @State private var stillApproved: (device: String, how: ServerArchiveModel.Leaving, knowing: ServerArchiveModel.Loss)?
     @State private var error: String?
 
     var body: some View {
@@ -117,33 +118,42 @@ struct ServerArchiveSection: View {
         }
         .confirmationDialog("Verbindung zum Server-Archiv trennen?", isPresented: $isAsking) {
             if archive.canKeep { Button("Kopie behalten") { leave(.keep) } }
-            Button("Kopie löschen …", role: .destructive) { later { isDeleting = true } }
+            Button("Kopie löschen …", role: .destructive) { askToDelete() }
         } message: {
             Text(archive.canKeep
                  ? "Behalten: Die Kopie wird ein eigenes Archiv auf diesem Mac. Sie ruft nichts mehr ab, bis du ihre Konten hier einrichtest. Auf dem Server ändert sich nichts."
                  : "Behalten lässt sich die Kopie erst, wenn sie vollständig ist. Auf dem Server ändert sich nichts.")
         }
-        .confirmationDialog("Kopie auf diesem Mac löschen?", isPresented: $isDeleting) {
-            Button("Kopie löschen", role: .destructive) { leave(.delete) }
-        } message: { Text(deletion) }
+        .confirmationDialog("Kopie auf diesem Mac löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { asked in
+            Button("Kopie löschen", role: .destructive) { leave(.delete, knowing: asked.loss) }
+        } message: { Text($0.text) }
         .confirmationDialog("Der Server antwortet nicht", isPresented: Binding(get: { stillApproved != nil }, set: { if !$0 { stillApproved = nil } }),
                             presenting: stillApproved) { left in
-            Button("Trotzdem trennen", role: .destructive) { leave(left.how, evenIfUnreachable: true) }
+            Button("Trotzdem trennen", role: .destructive) { leave(left.how, knowing: left.knowing, evenIfUnreachable: true) }
         } message: { left in
             Text("Das Gerät „\(DisplayText.safe(left.device))“ bleibt auf dem Server freigegeben, bis du es dort bei deinen Geräten sperrst.")
         }
     }
 
-    private var deletion: String {
-        let stats = archive.app?.stats
-        return ServerArchiveModel.deletionText(folder: archive.app?.archiveRoot?.lastPathComponent ?? "", mails: (stats?.messages ?? 0) + (stats?.trashed ?? 0), state: archive.state)
+    private func askToDelete() {
+        later {
+            guard archive.isConnected else { return }
+            let stats = archive.app?.stats
+            deleting = (ServerArchiveModel.deletionText(folder: archive.app?.archiveRoot?.lastPathComponent ?? "",
+                                                        mails: (stats?.messages ?? 0) + (stats?.trashed ?? 0), state: archive.state), archive.loss)
+        }
     }
 
-    private func leave(_ how: ServerArchiveModel.Leaving, evenIfUnreachable: Bool = false) {
+    private func leave(_ how: ServerArchiveModel.Leaving, knowing: ServerArchiveModel.Loss = .init(), evenIfUnreachable: Bool = false) {
         error = nil
         Task {
             do {
-                if let device = try await archive.disconnect(how, evenIfUnreachable: evenIfUnreachable) { later { stillApproved = (device, how) } }
+                switch try await archive.disconnect(how, knowing: knowing, evenIfUnreachable: evenIfUnreachable) {
+                case .done: break
+                case .stillApproved(let device): later { stillApproved = (device, how, knowing) }
+                case .moreToLose: askToDelete()  // once more, with what is known now
+                }
             } catch { self.error = "\(error)" }
         }
     }

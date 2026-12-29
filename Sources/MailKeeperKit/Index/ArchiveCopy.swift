@@ -381,7 +381,11 @@ extension ArchiveWriter {
     /// The folders of the journals set aside since `forgetSetAside`, the oldest first.
     public func journalsSetAside() throws -> [String] {
         try requireCopy()
-        return try db.query("SELECT name FROM copy_aside ORDER BY name") { $0.text(0) ?? "" }
+        return try Self.journalsSetAside(db, layout)
+    }
+
+    fileprivate static func journalsSetAside(_ db: Database, _ layout: ArchiveLayout) throws -> [String] {
+        try db.query("SELECT name FROM copy_aside ORDER BY name") { $0.text(0) ?? "" }
             .filter { FileManager.default.fileExists(atPath: layout.root.appending(path: $0).path) }
     }
 
@@ -519,5 +523,18 @@ extension ArchiveWriter {
 
     private static func cut(_ url: URL, to size: Int64) throws {
         guard truncate(url.path, off_t(size)) == 0 else { throw ArchiveError.io("journal truncate", path: url.path) }
+    }
+}
+
+extension ArchiveLayout {
+    /// Whether a copy has set its journal aside and the server's is not here completely yet: some of its
+    /// mails may be nowhere else. Needs no writer. True if the index does not say.
+    public func hasJournalSetAside() -> Bool {
+        do {
+            let db = try Database(path: indexURL.path, readOnly: true)
+            // Before the first sync there is no such table, and nothing to lose.
+            guard try db.queryOne("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'copy_aside'", [], { $0.int(0) }) != nil else { return false }
+            return try !ArchiveWriter.journalsSetAside(db, self).isEmpty
+        } catch { return true }
     }
 }

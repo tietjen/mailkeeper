@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import MailKeeperHTTP
 @testable import MailKeeperKit
@@ -821,6 +822,25 @@ struct ArchiveSyncTests {
         #expect(try await copy.run().missing == 0)
         try copy.isLike(server)
         #expect(server.askedMails.isEmpty)
+    }
+
+    /// Said while the old journal is still in its place, and only when there is a reason.
+    @Test func startingOverIsSaidBeforehand() async throws {
+        let server = try await Server()
+        try server.backUp()
+        try await server.add(mail("x@example.org", subject: "X"), uid: 340)
+        let copy = try Copy(of: server), asidesThen = Mutex<[Int]>([])
+        var sync = copy.sync()
+        let root = copy.layout.root.path
+        sync.startsOver = {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+            asidesThen.withLock { $0.append(names.filter { $0.hasPrefix("journal-") }.count) }
+        }
+        _ = try await sync.run { _ in }
+        #expect(asidesThen.withLock { $0 } == [])
+        try server.restore()
+        #expect(try await sync.run { _ in }.setAside != nil)
+        #expect(asidesThen.withLock { $0 } == [0])
     }
 
     /// The same after a journal was set aside, also if the line breaks before the new one is complete.

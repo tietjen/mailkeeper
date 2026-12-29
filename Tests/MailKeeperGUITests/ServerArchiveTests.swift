@@ -211,7 +211,7 @@ struct ServerArchiveTests {
         // nothing is left to revoke, so nothing stands in the way of leaving
         try await server.revokeAll()
         try await until("revoked again") { app.serverArchive.isRevoked }
-        #expect(try await app.serverArchive.disconnect(.delete) == nil)
+        #expect(try await app.serverArchive.disconnect(.delete) == .done)
         #expect(!app.isServerCopy)
     }
 
@@ -226,9 +226,9 @@ struct ServerArchiveTests {
         try await until("unreachable") { app.serverArchive.isUnreachable }
         #expect(!app.serverArchive.isRevoked && app.serverArchive.line.hasPrefix("Server nicht erreichbar"))
         // the device that stays approved is named, and nothing has happened yet
-        #expect(try await app.serverArchive.disconnect(.keep) == "Mac von Jan")
+        #expect(try await app.serverArchive.disconnect(.keep) == .stillApproved(device: "Mac von Jan"))
         #expect(app.serverArchive.isConnected && !world.secrets.all.isEmpty)
-        #expect(try await app.serverArchive.disconnect(.keep, evenIfUnreachable: true) == nil)
+        #expect(try await app.serverArchive.disconnect(.keep, evenIfUnreachable: true) == .done)
         #expect(!app.isServerCopy && world.secrets.all.isEmpty)
     }
 
@@ -243,7 +243,7 @@ struct ServerArchiveTests {
         try await server.connect(app, as: "jan")
         try await until("loaded") { app.serverArchive.state.lastPass != nil }
         let copy = try #require(app.archiveRoot)
-        #expect(try await app.serverArchive.disconnect(keep ? .keep : .delete) == nil)
+        #expect(try await app.serverArchive.disconnect(keep ? .keep : .delete) == .done)
         #expect(app.archiveRoot.map(ServerArchiveModel.place) == before.map(ServerArchiveModel.place))
         #expect(!app.isServerCopy && !app.archiveSwitchBlocked && world.secrets.all.isEmpty)
         #expect(await server.devices.devices(person: "jan").isEmpty)
@@ -352,7 +352,7 @@ struct ServerArchiveTests {
         // complete again: it can be kept, however long the old journal has been set aside
         try await until("whole again") { next.serverArchive.state.notice == 1 }
         #expect(next.serverArchive.canKeep && next.serverArchive.state.mayHoldMore != true && next.stats?.messages == 3)
-        #expect(try await next.serverArchive.disconnect(.keep) == nil)
+        #expect(try await next.serverArchive.disconnect(.keep) == .done)
         #expect(!next.isServerCopy)
     }
 
@@ -377,6 +377,104 @@ struct ServerArchiveTests {
         let later = world.app()
         try await until("noticed") { !later.serverArchive.canKeep && later.serverArchive.state.mayHoldMore == true }
         await later.serverArchive.stop()
+    }
+
+    /// The server answers, only slowly: until its journal is here nobody knows which mails exist only
+    /// on this disk. They do not go without a word.
+    @Test func deletingDuringAStartOverAsksOnceMore() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(), archive = app.serverArchive
+        try server.backUp()
+        try await server.add("weg@example.org", "Weg", uid: 9)
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 4 && archive.canKeep }
+        let copy = try #require(app.archiveRoot), told = archive.loss
+        #expect(told == .init())
+        server.intercept { request in
+            if request.path.hasPrefix("/v1/journal/") { try? await Task.sleep(for: .seconds(3)) }
+            return nil
+        }
+        try server.restore()
+        try await until("set aside") { !Self.asides(copy).isEmpty }
+        // the running pass says so at once
+        for _ in 0..<50 where !archive.loss.mayHoldMore { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(archive.loss.mayHoldMore && archive.state.isIncomplete && !archive.canKeep)
+
+        #expect(try await archive.disconnect(.delete, knowing: told) == .moreToLose)
+        #expect(FileManager.default.fileExists(atPath: copy.path) && app.isServerCopy && archive.isConnected && archive.loss.mayHoldMore)
+        #expect(await server.devices.devices(person: "jan").count == 1 && world.secrets.all.count == 1)
+
+        // told now, and still wanted
+        #expect(try await archive.disconnect(.delete, knowing: archive.loss) == .done)
+        #expect(!FileManager.default.fileExists(atPath: copy.path) && !app.isServerCopy)
+        #expect(await server.devices.devices(person: "jan").isEmpty && world.secrets.all.isEmpty)
+    }
+
+    /// The pass got through while the dialog was open: now there is a number, and it was not told.
+    @Test func aLossFoundWhileAskingIsSaidFirst() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(), archive = app.serverArchive
+        try server.backUp()
+        try await server.add("weg@example.org", "Weg", uid: 9)
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 4 && archive.canKeep }
+        let told = archive.loss
+        try server.restore()
+        try await until("noticed") { archive.state.notice == 1 }
+        #expect(try await archive.disconnect(.delete, knowing: told) == .moreToLose)
+        #expect(archive.isConnected && archive.loss == .init(mayHoldMore: false, onlyHere: 1))
+        // whoever was told that some may go need not be asked again for the number
+        #expect(try await archive.disconnect(.delete, knowing: .init(mayHoldMore: true)) == .done)
+    }
+
+    /// The app ended in the middle of it: the copy says it as soon as it is open, not after a pass.
+    @Test func aSetAsideJournalIsKnownWhenTheCopyOpens() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 3 && app.serverArchive.canKeep }
+        await app.serverArchive.stop()
+        let copy = try #require(app.archiveRoot)
+        try await ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy)).resetCopy(settingJournalAsideAs: "journal-20261229T120000Z")
+        server.answer(503)
+        let next = world.app(), archive = next.serverArchive
+        #expect(archive.loss.mayHoldMore && archive.state.isIncomplete && !archive.canKeep)
+        #expect(try await archive.disconnect(.delete, evenIfUnreachable: true) == .moreToLose)
+        #expect(FileManager.default.fileExists(atPath: copy.path) && archive.isConnected)
+        #expect(try await archive.disconnect(.delete, knowing: archive.loss, evenIfUnreachable: true) == .done)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    /// Nobody can look into the copy: that is no proof that nothing is lost.
+    @Test func aCopyThatCannotBeReadMayHoldMore() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(pace: World.slow), archive = app.serverArchive
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { archive.canKeep }
+        let copy = try #require(app.archiveRoot)
+        await archive.stop()
+        let other = try ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy))  // holds the lock
+        #expect(try await archive.disconnect(.delete) == .moreToLose)
+        #expect(FileManager.default.fileExists(atPath: copy.path) && archive.isConnected && archive.loss.mayHoldMore)
+        #expect(try await archive.disconnect(.delete, knowing: archive.loss) == .done)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        withExtendedLifetime(other) {}
+    }
+
+    private static func asides(_ copy: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: copy.path)) ?? []).filter { $0.hasPrefix("journal-") }
     }
 
     @Test func deletingSaysWhatMayBeOnlyHere() {
@@ -409,7 +507,7 @@ struct ServerArchiveTests {
         try await until("loaded") { app.serverArchive.canKeep }
         let db = try Database(path: ArchiveLayout.openExisting(at: before).indexURL.path)
         try db.execute("DROP TABLE placements; PRAGMA user_version = \(Schema.currentVersion - 1)")
-        #expect(try await app.serverArchive.disconnect(.delete) == nil)
+        #expect(try await app.serverArchive.disconnect(.delete) == .done)
         #expect(app.archiveRoot.map(ServerArchiveModel.place) == ServerArchiveModel.place(before))
         try await until("prepared") { !app.preparingArchive && app.stats != nil }
         #expect(app.openError == nil && !app.isServerCopy)
@@ -427,7 +525,7 @@ struct ServerArchiveTests {
 
         // refused: it stays connected, and goes on
         server.answer(503)
-        #expect(try await archive.disconnect(.delete) == "Mac von Jan")
+        #expect(try await archive.disconnect(.delete) == .stillApproved(device: "Mac von Jan"))
         server.answer(nil)
         try await server.add("neu@example.org", "Neu", uid: 9)
         app.syncAll()
@@ -448,7 +546,7 @@ struct ServerArchiveTests {
         archive.verify()
         archive.rebuild()
         #expect(!archive.isFetching && !archive.isWorking)
-        #expect(try await leaving.value == nil)
+        #expect(try await leaving.value == .done)
         #expect(asked.withLock { $0 } == [])
         #expect(!app.isServerCopy)
     }
@@ -537,6 +635,24 @@ struct ServerArchiveTests {
         world.secrets.keeps.withLock { $0 = true }
         await #expect { _ = try await app.serverArchive.disconnect(.delete) } throws: { "\($0)".contains("Schlüsselbund") }
         #expect(!app.isServerCopy && !world.secrets.all.isEmpty)  // left all the same
+    }
+
+    /// Neither the folder nor the token could be deleted: both are said.
+    @Test func whatCouldNotBeDeletedIsAllSaid() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(), copies = world.root.appending(path: "ServerArchives").path
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.serverArchive.canKeep }
+        world.secrets.keeps.withLock { $0 = true }
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: copies)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copies) }
+        await #expect { _ = try await app.serverArchive.disconnect(.delete) } throws: {
+            "\($0)".contains("Schlüsselbund") && "\($0)".contains("Die Kopie ließ sich nicht löschen")
+        }
+        #expect(!app.isServerCopy)
     }
 
     /// The new copy does not open: „Dein bisheriges Archiv bleibt, wie es ist“.

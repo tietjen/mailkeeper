@@ -38,6 +38,21 @@ final class ServerArchiveModel {
 
     enum Leaving { case keep, delete }
 
+    /// What deleting the copy would take away for good, as far as it is known.
+    struct Loss: Equatable {
+        var mayHoldMore = false
+        var onlyHere = 0
+    }
+
+    enum Left: Equatable {
+        case done
+        /// The server did not answer, and nothing has happened: this device stays approved there if the
+        /// person goes on.
+        case stillApproved(device: String)
+        /// More would be lost than the person was told, and nothing has happened: `loss` knows it now.
+        case moreToLose
+    }
+
     private enum Job { case fetch, verify, rebuild }
 
     /// Until the last stage is there, only the development build has any of this.
@@ -154,6 +169,8 @@ final class ServerArchiveModel {
         self.root = marker == nil ? nil : root
         self.marker = marker
         state = self.root.flatMap(remembered) ?? Remembered()
+        // The copy itself knows better than what was noted: the app may have ended in the middle.
+        if let root = self.root, (try? ArchiveLayout.openExisting(at: root))?.hasJournalSetAside() ?? true { noteSetAside() }
         (progress, manifest, trouble, troubleUntil, checked) = (nil, nil, nil, nil, nil)
         isLookedAt = false
         (isUnreachable, isRevoked, isFetching, isWorking) = (false, false, false, false)
@@ -183,6 +200,8 @@ final class ServerArchiveModel {
         state = new
         keep(new, for: root)
     }
+
+    private func noteSetAside() { remember { ($0.isIncomplete, $0.mayHoldMore) = (true, true) } }
 
     // MARK: Keeping in step
 
@@ -338,6 +357,12 @@ final class ServerArchiveModel {
             guard throttle.withLock({ $0.lets(.now) }) else { return }
             Task { @MainActor in self?.show(step, of: this) }
         }
+        let startsOver: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in
+                guard let self, this == self.pass else { return }
+                self.noteSetAside()
+            }
+        }
         let done: Pass?
         do {
             done = try await app.withCopyWriter(root) { [rebuilds] writer in
@@ -347,7 +372,8 @@ final class ServerArchiveModel {
                     try await writer.reloadCopied(shas)
                     damaged = shas.count
                 }
-                let sync = ArchiveSync(client: client, writer: writer, marker: marker) { Self.freeSpace(root) }
+                var sync = ArchiveSync(client: client, writer: writer, marker: marker) { Self.freeSpace(root) }
+                sync.startsOver = startsOver
                 if rebuilds { try await sync.readAnew() }
                 var pass: Pass
                 do { pass = Pass(result: .success(try await sync.run(progress: show)), damaged: damaged) } catch { pass = Pass(result: .failure(error), damaged: damaged) }
@@ -568,10 +594,11 @@ final class ServerArchiveModel {
     /// Whether „Kopie behalten“ is on offer: an archive with holes is none to go on with.
     var canKeep: Bool { !state.isIncomplete && state.lastPass != nil }
 
-    /// nil: done. Otherwise the server did not answer and nothing has happened: the name of the
-    /// device that stays approved there if the person goes on.
-    func disconnect(_ how: Leaving, evenIfUnreachable: Bool = false) async throws -> String? {
-        guard let app, let root, let marker, let address = URL(string: marker.server), !isLeaving else { return nil }
+    var loss: Loss { Loss(mayHoldMore: state.mayHoldMore == true, onlyHere: state.onlyHere) }
+
+    /// `knowing`: what the person was told would be lost, when they decided to delete.
+    func disconnect(_ how: Leaving, knowing: Loss = Loss(), evenIfUnreachable: Bool = false) async throws -> Left {
+        guard let app, let root, let marker, let address = URL(string: marker.server), !isLeaving else { return .done }
         guard !app.actionRunning, !app.importRunning else {
             throw Problem(String(localized: "MailKeeper ist gerade beschäftigt (Abruf, Import oder eine Aktion) – bitte gleich noch einmal."))
         }
@@ -590,18 +617,28 @@ final class ServerArchiveModel {
         await connecting?.value
         await stop()
         let isBusy = Problem(String(localized: "MailKeeper ist gerade beschäftigt (Abruf, Import oder eine Aktion) – bitte gleich noch einmal."))
-        if how == .keep {
-            // The copy itself says it, not what was noted at the end of the last pass.
+        // The copy itself says what it lacks, not what was noted at the end of the last pass.
+        switch how {
+        case .keep:
             guard let holes = try await app.withCopyWriter(root, { try await Holes(of: $0) }) else { throw isBusy }
             guard !holes.isIncomplete else {
                 remember { ($0.isIncomplete, $0.mayHoldMore) = (true, holes.hasAside ? true : nil) }
                 throw notWhole
             }
+        case .delete:
+            let mayHoldMore: Bool
+            do {
+                guard let holes = try await app.withCopyWriter(root, { try await Holes(of: $0) }) else { throw isBusy }
+                mayHoldMore = holes.hasAside
+            } catch let busy as Problem { throw busy } catch { mayHoldMore = true }  // unread is not empty
+            if mayHoldMore { noteSetAside() }
+            // Who was told that some mails may go has been told enough; otherwise the number counts.
+            guard knowing.mayHoldMore || (!mayHoldMore && state.onlyHere <= knowing.onlyHere) else { return .moreToLose }
         }
         if let token = try credentials.secret(key: Self.secretKey(address)), let client = ArchiveClient(address: address, token: token) {
             defer { client.close() }
             do { try await client.revokeSelf() } catch where !evenIfUnreachable {
-                return state.device ?? deviceName
+                return .stillApproved(device: state.device ?? deviceName)
             } catch {}
         }
         if how == .keep {
@@ -614,11 +651,17 @@ final class ServerArchiveModel {
         } catch { tokenStays = true }
         keep(nil, for: root)
         await app.leaveCopy(forget: how == .delete)
-        if how == .delete { try await Self.delete(root, in: folder) }
+        var left: [String] = []
         if tokenStays {
-            throw Problem(String(localized: "Die Verbindung ist getrennt. Der Zugang ließ sich aber nicht aus dem Schlüsselbund löschen: „\(Self.secretLabel(address))“. Du kannst ihn in der Schlüsselbundverwaltung selbst löschen."))
+            left.append(String(localized: "Die Verbindung ist getrennt. Der Zugang ließ sich aber nicht aus dem Schlüsselbund löschen: „\(Self.secretLabel(address))“. Du kannst ihn in der Schlüsselbundverwaltung selbst löschen."))
         }
-        return nil
+        if how == .delete {
+            do { try await Self.delete(root, in: folder) } catch {
+                left.append(String(localized: "Die Kopie ließ sich nicht löschen: \(error.localizedDescription)"))
+            }
+        }
+        guard left.isEmpty else { throw Problem(left.joined(separator: " ")) }
+        return .done
     }
 
     private var notWhole: Problem { Problem(String(localized: "Behalten lässt sich die Kopie erst, wenn sie vollständig ist.")) }

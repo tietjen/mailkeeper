@@ -88,6 +88,9 @@ public struct ArchiveSync: Sendable {
     private let freeSpace: @Sendable () -> Int64?
     /// A first run can take hours: this often it looks what is new on the server, newest mails first.
     var lookAgain: Duration = .seconds(600)
+    /// Called before the journal here is set aside: from then until the end of the run the copy may
+    /// have mails nobody can count, that are nowhere else.
+    public var startsOver: @Sendable () -> Void = {}
     /// For tests.
     var now: @Sendable () -> Date = { Date() }
 
@@ -121,6 +124,7 @@ public struct ArchiveSync: Sendable {
             case .diverged where mayStartOver:
                 pass.startedOver = true
                 pass.isIndexEmptied = true
+                startsOver()
                 try await writer.resetCopy(settingJournalAsideAs: nameForAside())
                 manifest = try await look()
                 continue

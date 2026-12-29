@@ -5142,6 +5142,16 @@
         }
       }
     },
+    "Die Kopie ließ sich nicht löschen: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy could not be deleted: %@"
+          }
+        }
+      }
+    },
     "Die Liste": {
       "localizations": {
         "en": {
