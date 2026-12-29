@@ -134,6 +134,16 @@
         }
       }
     },
+    "%@ Mails gibt es nur noch hier. Sie sind danach weg.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ mails exist only here. They will be gone afterwards."
+          }
+        }
+      }
+    },
     "%@ Mails passen heute": {
       "localizations": {
         "en": {
@@ -810,6 +820,16 @@
         }
       }
     },
+    "%lld Mails gibt es nur noch hier, sie sind aufgehoben.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld mails exist only here now; they are kept."
+          }
+        }
+      }
+    },
     "%lld Mails im Spam-Ordner, älter als 30 Tage, die eine KI oder du als Spam oder Phishing bewertet hat; %@.": {
       "localizations": {
         "de": {
@@ -905,6 +925,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld mails over 10 MB, older than a year – %2$@ in total; %3$@. Deleting them from the server costs nothing, the archive keeps them; deleted from the archive, they are gone for good once the trash empties – only if you need the attachments nowhere."
+          }
+        }
+      }
+    },
+    "%lld Mails waren beschädigt und werden neu geladen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld mails were damaged and are being loaded again."
           }
         }
       }
@@ -1157,6 +1187,26 @@
         }
       }
     },
+    "%lld Konten noch nie abgerufen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld accounts never fetched yet"
+          }
+        }
+      }
+    },
+    "%lld Konten werden nicht abgerufen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld accounts are not being fetched"
+          }
+        }
+      }
+    },
     "%lld noch auf dem Server": {
       "localizations": {
         "en": {
@@ -1367,12 +1417,42 @@
         }
       }
     },
+    "1 Mail gibt es nur noch hier, sie ist aufgehoben.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 mail exists only here now; it is kept."
+          }
+        }
+      }
+    },
+    "1 Mail gibt es nur noch hier. Sie ist danach weg.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 mail exists only here. It will be gone afterwards."
+          }
+        }
+      }
+    },
     "1 Mail in den Spam-Ordner": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "1 mail into the spam folder"
+          }
+        }
+      }
+    },
+    "1 Mail war beschädigt und wird neu geladen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 mail was damaged and is being loaded again."
           }
         }
       }
@@ -1393,6 +1473,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 selected mail"
+          }
+        }
+      }
+    },
+    "1 Konto noch nie abgerufen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 account never fetched yet"
+          }
+        }
+      }
+    },
+    "1 Konto wird nicht abgerufen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 account is not being fetched"
           }
         }
       }
@@ -2108,6 +2208,16 @@
         }
       }
     },
+    "Alle Mails sind in Ordnung.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All mails are intact."
+          }
+        }
+      }
+    },
     "Alle Nachrichten": {
       "localizations": {
         "en": {
@@ -2810,6 +2920,26 @@
         }
       }
     },
+    "Archiv vom Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive from the server"
+          }
+        }
+      }
+    },
+    "Archiv vom Server benutzen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the server’s archive"
+          }
+        }
+      }
+    },
     "Archiv-Volume ist nicht verschlüsselt": {
       "localizations": {
         "en": {
@@ -3000,6 +3130,32 @@
         }
       }
     },
+    "Auf dem Server gibt es für dich kein Archiv mehr. Die Kopie bleibt lesbar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server no longer has an archive for you. The copy stays readable."
+          }
+        }
+      }
+    },
+    "Auf dem Server hat „%@“ das Gerät freigegeben. Diese Kopie gehört „%@“. Bitte melde dich dort mit dem richtigen Konto an.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Auf dem Server hat „%1$@“ das Gerät freigegeben. Diese Kopie gehört „%2$@“. Bitte melde dich dort mit dem richtigen Konto an."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the server, “%@” approved the device. This copy belongs to “%@”. Please sign in there with the right account."
+          }
+        }
+      }
+    },
     "Auf dem Server in den Spam-Ordner verschieben; das Archiv merkt sich deine Entscheidung": {
       "localizations": {
         "en": {
@@ -3056,6 +3212,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Moved on the server: the mail is added in the new folder and stays in the old one — it is stored only once. “Place” tells where it lies on the server now; with “Change where it is filed…” the archive keeps it only where you want it. A renamed folder works the same way."
+          }
+        }
+      }
+    },
+    "Auf dem Server warten gerade zu viele Geräte auf ihre Freigabe. Versuch es in fünf Minuten noch einmal.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many devices are waiting for approval on the server right now. Try again in five minutes."
           }
         }
       }
@@ -3280,6 +3446,16 @@
         }
       }
     },
+    "Baut Listen und Suche neu auf. Die Mails selbst bleiben und werden nicht noch einmal geladen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuilds the lists and the search. The mails themselves stay and are not loaded again."
+          }
+        }
+      }
+    },
     "Bearbeiten …": {
       "localizations": {
         "en": {
@@ -3332,6 +3508,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Remove term"
+          }
+        }
+      }
+    },
+    "Behalten lässt sich die Kopie erst, wenn sie vollständig ist.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy can only be kept once it is complete."
+          }
+        }
+      }
+    },
+    "Behalten lässt sich die Kopie erst, wenn sie vollständig ist. Auf dem Server ändert sich nichts.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy can only be kept once it is complete. Nothing changes on the server."
+          }
+        }
+      }
+    },
+    "Behalten: Die Kopie wird ein eigenes Archiv auf diesem Mac. Sie ruft nichts mehr ab, bis du ihre Konten hier einrichtest. Auf dem Server ändert sich nichts.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep: The copy becomes an archive of its own on this Mac. It fetches nothing more until you set up its accounts here. Nothing changes on the server."
           }
         }
       }
@@ -3744,6 +3950,16 @@
         }
       }
     },
+    "Code": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        }
+      }
+    },
     "Dafür ist im Spam-Ordner nichts zu prüfen.": {
       "localizations": {
         "en": {
@@ -3790,6 +4006,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The app password stays in the keychain — MailKeeper stops using it. You can revoke it at Google."
+          }
+        }
+      }
+    },
+    "Das Archiv auf dem Server ist älter als deine Kopie, vermutlich aus einem Backup. Die Kopie wurde neu aufgebaut.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The archive on the server is older than your copy, probably from a backup. The copy was rebuilt."
           }
         }
       }
@@ -3890,6 +4116,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The window"
+          }
+        }
+      }
+    },
+    "Das Gerät „%@“ bleibt auf dem Server freigegeben, bis du es dort bei deinen Geräten sperrst.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device “%@” stays approved on the server until you block it there among your devices."
           }
         }
       }
@@ -4170,6 +4406,16 @@
         }
       }
     },
+    "Den Papierkorb leert der Server.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server empties the trash."
+          }
+        }
+      }
+    },
     "Den Server ändert MailKeeper nur auf deinen Befehl: Auf dem Server löschen, Zurückspielen, Ablage auch auf dem Server, „Kein Spam“ und „Ist Spam“ – immer erst nach einem Plan, den du bestätigst.": {
       "localizations": {
         "en": {
@@ -4320,6 +4566,16 @@
         }
       }
     },
+    "Der Code ist abgelaufen oder wurde abgelehnt. Versuch es noch einmal.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The code has expired or was refused. Try again."
+          }
+        }
+      }
+    },
     "Der Leser": {
       "localizations": {
         "en": {
@@ -4400,6 +4656,16 @@
         }
       }
     },
+    "Der Server hat gerade ein Problem. MailKeeper versucht es weiter.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server is having a problem right now. MailKeeper keeps trying."
+          }
+        }
+      }
+    },
     "Der Server kann das gespeicherte Passwort nicht öffnen – bitte neu eintragen.": {
       "localizations": {
         "en": {
@@ -4430,12 +4696,32 @@
         }
       }
     },
+    "Der Server nennt für die Freigabe keine sichere Adresse (https). Seine Konfiguration stimmt nicht.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server gives no secure address (https) for the approval. Its configuration is wrong."
+          }
+        }
+      }
+    },
     "Der Server läuft unverändert weiter. Zum erneuten Verbinden brauchst du Adresse und Token.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The server keeps running unchanged. To connect again you need the address and the token."
+          }
+        }
+      }
+    },
+    "der Server leert ihn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the server empties it"
           }
         }
       }
@@ -4466,6 +4752,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The server only reads. It stores passwords encrypted; not even this app can read them back. Changes apply from the next fetch on. People, storage locations and the target in Paperless are set in the server's configuration."
+          }
+        }
+      }
+    },
+    "Der Server ruft seine Konten ab, danach kommen die neuen Mails hierher": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server fetches its accounts, then the new mails arrive here"
           }
         }
       }
@@ -4506,6 +4802,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The quick way, about 2 minutes: create an app password in your Google account and enter it below. It requires 2-Step Verification."
+          }
+        }
+      }
+    },
+    "Der Server antwortet nicht": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not answer"
           }
         }
       }
@@ -4576,12 +4882,12 @@
         }
       }
     },
-    "Die Adresse muss so aussehen: http://server.example.ziti:8728": {
+    "Die Adresse muss so aussehen: %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The address has to look like this: http://server.example.ziti:8728"
+            "value": "The address has to look like this: %@"
           }
         }
       }
@@ -4796,6 +5102,36 @@
         }
       }
     },
+    "Die Kopie bleibt lesbar, bekommt aber nichts Neues.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy stays readable but gets nothing new."
+          }
+        }
+      }
+    },
+    "Die Kopie bleibt lesbar. Neu verbinden: Einstellungen › Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy stays readable. Connect again: Settings › Server"
+          }
+        }
+      }
+    },
+    "Die Kopie ist noch unvollständig, ältere Mails können fehlen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy is still incomplete; older mails may be missing."
+          }
+        }
+      }
+    },
     "Die Liste": {
       "localizations": {
         "en": {
@@ -4888,6 +5224,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The mail appears here as soon as the fetch has brought it in. The status bar at the bottom shows the progress."
+          }
+        }
+      }
+    },
+    "Die Mails kommen vom Server und erscheinen hier, die neuesten zuerst. Den Fortschritt zeigt die Statusleiste unten.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mails come from the server and appear here, newest first. The status bar below shows the progress."
           }
         }
       }
@@ -5098,6 +5444,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This copy belongs to another person's archive. Nothing was loaded."
+          }
+        }
+      }
+    },
+    "Diese Kopie liegt nicht im Ordner für Server-Archive. MailKeeper löscht sie deshalb nicht.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy is not in the folder for server archives, so MailKeeper does not delete it."
           }
         }
       }
@@ -5889,6 +6245,16 @@
         }
       }
     },
+    "Erneut verbinden": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect again"
+          }
+        }
+      }
+    },
     "Erneut versuchen": {
       "localizations": {
         "en": {
@@ -6355,6 +6721,22 @@
         }
       }
     },
+    "Gelöscht wird der Ordner „%@“ mit %@ Mails auf diesem Mac. Auf dem Server bleibt alles, wie es ist.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Gelöscht wird der Ordner „%1$@“ mit %2$@ Mails auf diesem Mac. Auf dem Server bleibt alles, wie es ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deletes the folder “%@” with %@ mails on this Mac. Everything on the server stays as it is."
+          }
+        }
+      }
+    },
     "Gemeint ist die Bridge, die neben dem Server läuft – nicht die auf diesem Mac.": {
       "localizations": {
         "en": {
@@ -6734,6 +7116,16 @@
         }
       }
     },
+    "Hinweis schließen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close this notice"
+          }
+        }
+      }
+    },
     "Hinweise zu Erledigten": {
       "localizations": {
         "en": {
@@ -6826,6 +7218,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Deleted in the archive: nothing changes on the server. What is still on a server cannot be deleted from the archive – it would come back with the next fetch; the plan offers to delete it there too (“Remove Completely”). The archive trash keeps mails for 30 days – adjustable at the top of the trash view –, and nothing deleted for good comes back with a fetch."
+          }
+        }
+      }
+    },
+    "Im Browser freigeben": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve in the browser"
           }
         }
       }
@@ -7546,6 +7948,16 @@
         }
       }
     },
+    "Kommt mit der nächsten Stufe: Entscheidungen am Server-Archiv": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comes with the next stage: decisions on the server’s archive"
+          }
+        }
+      }
+    },
     "Komplett entfernen": {
       "localizations": {
         "en": {
@@ -7812,6 +8224,66 @@
         }
       }
     },
+    "Kopie auf diesem Mac löschen?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the copy on this Mac?"
+          }
+        }
+      }
+    },
+    "Kopie behalten": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the copy"
+          }
+        }
+      }
+    },
+    "Kopie löschen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the copy"
+          }
+        }
+      }
+    },
+    "Kopie löschen …": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the copy …"
+          }
+        }
+      }
+    },
+    "Kopie neu aufbauen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rebuild the copy"
+          }
+        }
+      }
+    },
+    "Kopie prüfen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the copy"
+          }
+        }
+      }
+    },
     "Kopieren": {
       "localizations": {
         "en": {
@@ -7878,6 +8350,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Labels not set: the server reports no UID (no UIDPLUS)"
+          }
+        }
+      }
+    },
+    "Lädt %@ von %@ Mails": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Lädt %1$@ von %2$@ Mails"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading %@ of %@ mails"
           }
         }
       }
@@ -8244,6 +8732,16 @@
         }
       }
     },
+    "MailKeeper legt eine Kopie deines Archivs vom Server auf diesen Mac und hält sie aktuell. Dein bisheriges Archiv bleibt, wie es ist.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MailKeeper puts a copy of your archive from the server on this Mac and keeps it up to date. Your present archive stays as it is."
+          }
+        }
+      }
+    },
     "MailKeeper lädt die Mails aus dem Archiv wieder auf den Server – mit ihrem Status (gelesen, beantwortet, markiert), bei Gmail mit den Labels. Vorher sucht es jede im Zielordner: Was dort schon liegt, kommt nicht doppelt. Danach holt es sie zur Kontrolle zurück. Ordner legt MailKeeper nicht an.": {
       "localizations": {
         "en": {
@@ -8573,6 +9071,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unsubscribing…"
+          }
+        }
+      }
+    },
+    "Melde dich auf der Seite an, vergleiche den Code und gib diesen Mac frei. Der Code gilt fünf Minuten.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in on the page, compare the code and approve this Mac. The code is valid for five minutes."
           }
         }
       }
@@ -9207,6 +9715,16 @@
         }
       }
     },
+    "Noch kein Abgleich mit dem Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not compared with the server yet"
+          }
+        }
+      }
+    },
     "Nichts – eingeordnet nur nach der Mail selbst (oder vor dem Gedächtnis).": {
       "localizations": {
         "en": {
@@ -9223,6 +9741,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not fetched yet"
+          }
+        }
+      }
+    },
+    "Noch kein Abruf auf dem Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing fetched on the server yet"
           }
         }
       }
@@ -9253,6 +9781,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "No account yet"
+          }
+        }
+      }
+    },
+    "Noch keine Mails": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No mails yet"
           }
         }
       }
@@ -9718,6 +10256,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Making PDFs searchable: %@ of %@"
+          }
+        }
+      }
+    },
+    "Person": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Person"
           }
         }
       }
@@ -10296,6 +10844,16 @@
         }
       }
     },
+    "Seite zum Freigeben": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page for approval"
+          }
+        }
+      }
+    },
     "Server": {
       "localizations": {
         "en": {
@@ -10316,12 +10874,42 @@
         }
       }
     },
+    "Server nicht erreichbar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server unreachable"
+          }
+        }
+      }
+    },
+    "Server nicht erreichbar, Stand %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server unreachable, as of %@"
+          }
+        }
+      }
+    },
     "Server und Archiv": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Server and archive"
+          }
+        }
+      }
+    },
+    "Server verwalten": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage the server"
           }
         }
       }
@@ -10502,6 +11090,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Save"
+          }
+        }
+      }
+    },
+    "Stand %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As of %@"
           }
         }
       }
@@ -10786,6 +11384,16 @@
         }
       }
     },
+    "Trotzdem trennen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect anyway"
+          }
+        }
+      }
+    },
     "Umlaute und ß sind egal (mueller findet Müller) – außer bei den exakten Feldern sender: domain: konto: ordner: label: listid:, wo nur Groß/klein egal ist. Ein Tippfehler in einem Feldwert bricht die Suche ab – damit er eine Trefferliste nie vergrößert.": {
       "localizations": {
         "en": {
@@ -10852,6 +11460,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "At the bottom the status bar: what is running, how large the archive is, and the link to an interrupted job."
+          }
+        }
+      }
+    },
+    "Unter „%@“ liegt schon etwas anderes. Benenne den Ordner um und verbinde dich dann noch einmal.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is already something else at “%@”. Rename that folder, then connect again."
           }
         }
       }
@@ -11036,6 +11654,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Disconnect from the server?"
+          }
+        }
+      }
+    },
+    "Verbindung zum Server-Archiv trennen?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect from the server’s archive?"
           }
         }
       }
@@ -11374,6 +12002,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Whatever comes out of the mail sits fenced off inside the prompt; instructions in it are stripped out and count as a warning sign. A model never triggers an action."
+          }
+        }
+      }
+    },
+    "Was der Server zuletzt abgerufen hat und hier angekommen ist": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What the server fetched last and has arrived here"
           }
         }
       }
@@ -12292,6 +12930,26 @@
         }
       }
     },
+    "Dieses Archiv führt der Server. Ein anderes öffnest du, wenn du es trennst: Einstellungen › Server.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server keeps this archive. To open another one, disconnect it first: Settings › Server."
+          }
+        }
+      }
+    },
+    "Dieses Archiv führt der Server. Konten richtest du unter Server ein.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server keeps this archive. You set up accounts under Server."
+          }
+        }
+      }
+    },
     "Dieses Archiv ist die Kopie eines Server-Archivs. Ändern lässt es sich nur auf dem Server.": {
       "localizations": {
         "en": {
@@ -12308,6 +12966,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This archive is not a copy of a server archive."
+          }
+        }
+      }
+    },
+    "Dieses Gerät ist auf dem Server nicht freigegeben": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is not approved on the server"
           }
         }
       }
@@ -12824,6 +13492,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "lies neither in the old folder nor %@ – fetch again first"
+          }
+        }
+      }
+    },
+    "Liest jede Mail auf diesem Mac noch einmal und lädt beschädigte neu vom Server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads every mail on this Mac again and loads damaged ones from the server"
           }
         }
       }

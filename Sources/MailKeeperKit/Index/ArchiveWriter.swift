@@ -907,6 +907,7 @@ public actor ArchiveWriter {
         let shas = try db.query("SELECT sha256 FROM blobs") { $0.text(0) ?? "" }
         var bad = Set<String>()
         for (n, sha) in shas.enumerated() {
+            try Task.checkCancellation()  // minutes with a large archive, and the app may be about to quit
             if (try? blobs.verify(sha)) != true { bad.insert(sha) }
             if n % 1000 == 0 { progress?(n) }
         }

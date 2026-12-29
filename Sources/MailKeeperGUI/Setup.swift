@@ -197,7 +197,9 @@ struct SetupSheet: View {
             Text("Postfächer verbinden").font(.title2.weight(.semibold))
             Text("Jedes Postfach ist ein Konto: Gmail, Proton Mail Bridge oder ein beliebiges IMAP-Postfach. Ein Archiv nimmt beliebig viele Konten auf – dafür brauchst du kein zweites Archiv.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if model.hasArchive {
+            if model.isServerCopy {
+                Label("Dieses Archiv führt der Server. Konten richtest du unter Server ein.", systemImage: "server.rack")
+            } else if model.hasArchive {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Konten in „\(model.currentArchiveName)“").font(.callout.weight(.semibold))
@@ -346,7 +348,13 @@ struct EmptyArchiveView: View {
     let addAccount: () -> Void
 
     var body: some View {
-        if model.accountConfigs.isEmpty {
+        if model.isServerCopy {
+            ContentUnavailableView {
+                Label("Noch keine Mails", systemImage: "server.rack")
+            } description: {
+                Text("Die Mails kommen vom Server und erscheinen hier, die neuesten zuerst. Den Fortschritt zeigt die Statusleiste unten.")
+            }
+        } else if model.accountConfigs.isEmpty {
             ContentUnavailableView {
                 Label("„\(model.currentArchiveName)“ ist noch leer", systemImage: "archivebox")
             } description: {

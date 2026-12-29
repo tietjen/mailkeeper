@@ -8,6 +8,7 @@ extension AppModel {
     /// the page or a mail; logged (audit) and remembered once (a note for the list or sender:
     /// further newsletters are unwanted).
     func unsubscribe(_ id: Int64, confirmed: UnsubscribeAssessment) async -> String {
+        guard !isServerCopy else { return ServerArchiveModel.notYet }  // it ends in a note
         guard let reader, let assessment = unsubscribeAssessment(id) else {
             return String(localized: "Diese Mail bietet keine Abmeldung an.")
         }

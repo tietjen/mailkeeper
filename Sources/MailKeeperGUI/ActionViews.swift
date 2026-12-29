@@ -365,7 +365,7 @@ struct SpamReviewBar: View {
             if model.showsFalsePositives {
                 Button("Alle zurückholen …") { model.rescueFalsePositives() }
                     .disabled(model.actionRunning || model.messageIDs.isEmpty)
-                    .help("Alle hier gelisteten Mails, die noch im Spam-Ordner auf dem Server liegen, dorthin zurück, wo sie vorher lagen (sonst Posteingang) – mit Plan und Rückfrage. Was nicht zurück soll, vorher mit „Ist Spam“ markieren: dann fällt es aus der Liste.")
+                    .decides(model, help: "Alle hier gelisteten Mails, die noch im Spam-Ordner auf dem Server liegen, dorthin zurück, wo sie vorher lagen (sonst Posteingang) – mit Plan und Rückfrage. Was nicht zurück soll, vorher mit „Ist Spam“ markieren: dann fällt es aus der Liste.")
             } else {
                 Button("Laut KI kein Spam (\(r.notSpam)) …") { model.appendFilter("is:fehlalarm") }
                     .disabled(r.notSpam == 0)
@@ -373,9 +373,10 @@ struct SpamReviewBar: View {
             }
             Button("Kein Spam") { model.rescueSelection() }
                 .disabled(model.actionSelection.isEmpty || model.actionRunning)
-                .help("Liegt die Mail im Spam-Ordner eines abgerufenen Kontos, wandert sie dort zurück – wo sie vorher lag, sonst in den Posteingang; bei importierten Mails wird nur dein Urteil vermerkt")
+                .decides(model, help: "Liegt die Mail im Spam-Ordner eines abgerufenen Kontos, wandert sie dort zurück – wo sie vorher lag, sonst in den Posteingang; bei importierten Mails wird nur dein Urteil vermerkt")
             Button("Ist Spam") { model.markSpamSelection() }
                 .disabled(model.actionSelection.isEmpty)
+                .decides(model)
             // TJ: everything had been judged by the Mac's model before the endpoint was set up —
             // re-checking must be possible, not only the unchecked.
             Menu(r.unchecked > 0 ? "Spam-Ordner prüfen (\(r.unchecked))" : "Neu prüfen") {
@@ -431,10 +432,10 @@ struct SelectionSummaryView: View {
                         model.planSelection(.restore)
                     }
                 }
-                action("Exportieren …", "square.and.arrow.up", "Als .eml-Dateien oder als eine mbox-Datei sichern") { model.exportSelection() }
+                action("Exportieren …", "square.and.arrow.up", "Als .eml-Dateien oder als eine mbox-Datei sichern", decides: false) { model.exportSelection() }
                 if model.aiConfig.enabled {
                     action("Mit KI einordnen", "sparkles",
-                           "Die KI bestimmt Art und Phishing-Verdacht (höchstens \(AppModel.maxClassify) Mails); deine eigenen Entscheidungen bleiben") {
+                           "Die KI bestimmt Art und Phishing-Verdacht (höchstens \(AppModel.maxClassify) Mails); deine eigenen Entscheidungen bleiben", decides: false) {
                         model.classifySelection()
                     }
                 }
@@ -446,12 +447,12 @@ struct SelectionSummaryView: View {
     }
 
     private func action(_ title: LocalizedStringKey, _ icon: String, _ help: LocalizedStringKey, role: ButtonRole? = nil,
-                        _ run: @escaping () -> Void) -> some View {
-        Button(role: role, action: run) {
+                        decides: Bool = true, _ run: @escaping () -> Void) -> some View {
+        let button = Button(role: role, action: run) {
             Label(title, systemImage: icon).frame(maxWidth: .infinity, alignment: .leading)
         }
         .controlSize(.large)
-        .help(help)
+        return Group { if decides { button.decides(model, help: help) } else { button.help(help) } }
     }
 }
 
@@ -470,41 +471,53 @@ struct TrashBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "trash").foregroundStyle(.secondary)
-            Text("Automatisch leeren").font(.callout).foregroundStyle(.secondary)
-            Picker("Automatisch leeren", selection: $choice) {
-                ForEach(TrashPeriod.choices(including: model.trashDays), id: \.self) { days in
-                    Text(TrashPeriod.label(days)).tag(days)
-                }
-                Divider()
-                Text("nur von Hand").tag(0)
-            }
-            .labelsHidden()
-            .fixedSize()
-            .disabled(model.actionRunning)
-            .help("Wie lange Mails im Papierkorb dieses Archivs bleiben, bevor MailKeeper sie von selbst endgültig löscht")
-            .onChange(of: choice) { _, days in
-                Task {
-                    await model.changeTrashDays(days == 0 ? nil : days)
-                    choice = model.trashDays ?? 0
-                }
-            }
-            .onChange(of: model.trashDays) { _, saved in choice = saved ?? 0 }  // another archive opened
-            if model.trashSettingsUnreadable {
-                Label("settings.json des Archivs nicht lesbar – leert nur von Hand, bis du eine Frist wählst", systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange).lineLimit(2)
+            if model.isServerCopy {
+                Text("Den Papierkorb leert der Server.").font(.callout).foregroundStyle(.secondary)
+            } else {
+                period
             }
             Spacer()
             Button("Wiederherstellen") { model.restoreSelection() }
                 .disabled(model.actionSelection.isEmpty || model.actionRunning)
+                .decides(model)
             Button("Endgültig löschen …") { Task { await model.purgeSelection() } }
                 .disabled(model.actionSelection.isEmpty || model.actionRunning)
+                .decides(model)
             Button("Papierkorb leeren …") { Task { await model.emptyTrash() } }
                 .disabled((model.stats?.trashed ?? 0) == 0 || model.actionRunning)
+                .decides(model)
         }
         .controlSize(.small)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    @ViewBuilder
+    private var period: some View {
+        Text("Automatisch leeren").font(.callout).foregroundStyle(.secondary)
+        Picker("Automatisch leeren", selection: $choice) {
+            ForEach(TrashPeriod.choices(including: model.trashDays), id: \.self) { days in
+                Text(TrashPeriod.label(days)).tag(days)
+            }
+            Divider()
+            Text("nur von Hand").tag(0)
+        }
+        .labelsHidden()
+        .fixedSize()
+        .disabled(model.actionRunning)
+        .help("Wie lange Mails im Papierkorb dieses Archivs bleiben, bevor MailKeeper sie von selbst endgültig löscht")
+        .onChange(of: choice) { _, days in
+            Task {
+                await model.changeTrashDays(days == 0 ? nil : days)
+                choice = model.trashDays ?? 0
+            }
+        }
+        .onChange(of: model.trashDays) { _, saved in choice = saved ?? 0 }  // another archive opened
+        if model.trashSettingsUnreadable {
+            Label("settings.json des Archivs nicht lesbar – leert nur von Hand, bis du eine Frist wählst", systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(.orange).lineLimit(2)
+        }
     }
 }
 

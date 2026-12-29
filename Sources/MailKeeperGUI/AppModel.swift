@@ -226,7 +226,12 @@ final class AppModel {
     private(set) var syncProgress: SyncProgress?
     private(set) var syncRunning = false
     var syncMessage: String?
-    private let credentials = CredentialStore()
+    private let credentials: CredentialStore
+    private let defaults: UserDefaults
+    private let environment: [String: String]
+    /// The archive is a copy of one on a server: it is read here, decisions are made there.
+    private(set) var isServerCopy = false
+    let serverArchive: ServerArchiveModel
     private(set) var listError: String?
     private var searchTask: Task<Void, Never>?
     private var scopedURL: URL?
@@ -236,14 +241,25 @@ final class AppModel {
     private(set) var knownArchives: [KnownArchive] = []
     private static let knownArchivesKey = "knownArchives"
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.knownArchivesKey),
+    /// The defaults are the app's own; tests bring settings and a keychain of theirs.
+    init(defaults: UserDefaults = .standard, credentials: CredentialStore = CredentialStore(),
+         environment: [String: String] = ProcessInfo.processInfo.environment, bundleID: String? = Bundle.main.bundleIdentifier,
+         pace: ServerArchiveModel.Pace = .init(), deviceName: String? = nil) {
+        self.defaults = defaults
+        self.credentials = credentials
+        self.environment = environment
+        let isAvailable = ServerArchiveModel.isAvailable(bundleID: bundleID)
+        serverArchive = ServerArchiveModel(isAvailable: isAvailable, credentials: credentials, defaults: defaults,
+                                           folder: ServerArchiveModel.folder(environment: environment, isAvailable: isAvailable),
+                                           pace: pace, deviceName: deviceName)
+        serverArchive.app = self
+        if let data = defaults.data(forKey: Self.knownArchivesKey),
            let list = try? JSONDecoder().decode([KnownArchive].self, from: data) {
             knownArchives = list
         } else {
             // First start with the list: take over what the app knew before — the one remembered
             // archive (bookmark) and the default location, if it holds an archive.
-            if let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) {
+            if let data = defaults.data(forKey: Self.bookmarkKey) {
                 var stale = false
                 if let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], bookmarkDataIsStale: &stale) {
                     knownArchives.append(KnownArchive(path: url.path, bookmark: data, lastOpened: .distantPast))
@@ -286,11 +302,17 @@ final class AppModel {
     /// Default: inside the app container (sandboxed) or ~/Library/Application Support (unsandboxed,
     /// shared with mkctl). A user-chosen location is remembered as a security-scoped bookmark.
     private func openInitialArchive() {
-        let bookmark = UserDefaults.standard.data(forKey: Self.bookmarkKey)
-        switch Self.initialArchive(environment: ProcessInfo.processInfo.environment["MAILKEEPER_ARCHIVE"],
+        let bookmark = defaults.data(forKey: Self.bookmarkKey)
+        switch Self.initialArchive(environment: environment["MAILKEEPER_ARCHIVE"],
                                    hasBookmark: bookmark != nil,
                                    standardExists: Self.holdsArchive(Self.defaultArchiveURL)) {
         case .environment(let path):
+            // A copy made beside it that was open last: the next start goes on with that one.
+            if serverArchive.isAvailable, let last = knownArchives.first.map({ URL(fileURLWithPath: $0.path) }), Self.holdsArchive(last),
+               ServerArchiveModel.place(last.deletingLastPathComponent()) == ServerArchiveModel.place(serverArchive.folder) {
+                open(last, create: false)
+                return
+            }
             open(URL(fileURLWithPath: (path as NSString).expandingTildeInPath), create: true)
         case .remembered:
             if let bookmark { openRemembered(bookmark) }
@@ -334,7 +356,7 @@ final class AppModel {
         }
         if url.startAccessingSecurityScopedResource() { scopedURL = url }
         if stale, let fresh = try? url.bookmarkData(options: [.withSecurityScope]) {
-            UserDefaults.standard.set(fresh, forKey: Self.bookmarkKey)
+            defaults.set(fresh, forKey: Self.bookmarkKey)
         }
         open(url, create: false)
     }
@@ -365,11 +387,11 @@ final class AppModel {
         knownArchives.removeAll { $0.path == url.path }
         knownArchives.insert(KnownArchive(path: url.path, bookmark: bookmark, lastOpened: Date()), at: 0)
         saveKnownArchives()
-        if let bookmark { UserDefaults.standard.set(bookmark, forKey: Self.bookmarkKey) }  // reopened at the next launch
+        if let bookmark { defaults.set(bookmark, forKey: Self.bookmarkKey) }  // reopened at the next launch
     }
 
     private func saveKnownArchives() {
-        if let data = try? JSONEncoder().encode(knownArchives) { UserDefaults.standard.set(data, forKey: Self.knownArchivesKey) }
+        if let data = try? JSONEncoder().encode(knownArchives) { defaults.set(data, forKey: Self.knownArchivesKey) }
     }
 
     /// Removes an archive from the list (its files stay untouched).
@@ -416,11 +438,13 @@ final class AppModel {
 
     /// Whether another archive may be opened now; says why not (TJ: asked mid-check). The
     /// running job writes only into the archive it started in, so it must end first.
-    var archiveSwitchBlocked: Bool { actionRunning || syncRunning || importRunning }
+    var archiveSwitchBlocked: Bool { actionRunning || syncRunning || importRunning || serverArchive.isConnected }
 
     private func refuseSwitchWhileBusy() -> Bool {
         guard archiveSwitchBlocked else { return false }
-        actionError = actionRunning
+        actionError = serverArchive.isConnected
+            ? String(localized: "Dieses Archiv führt der Server. Ein anderes öffnest du, wenn du es trennst: Einstellungen › Server.")
+            : actionRunning
             ? String(localized: "Gerade läuft „\(actionProgress?.title ?? String(localized: "eine Aktion"))“. Das Archiv lässt sich wechseln, sobald sie fertig ist – oder halte sie mit × unten in der Statusleiste an; was fertig ist, bleibt.")
             : String(localized: "Erst wenn Import oder Abruf fertig sind, lässt sich das Archiv wechseln.")
         return true
@@ -512,6 +536,8 @@ final class AppModel {
         textIndexProgress = nil
         do {
             let layout = try ArchiveLayout.open(at: url, create: create)
+            let marker = try layout.copyMarker()
+            isServerCopy = marker != nil
             if ArchiveReader.needsMigration(layout) {
                 // Can take a while (conversations for every message): not on the main thread,
                 // and waiting for mkctl's lock instead of failing.
@@ -552,8 +578,11 @@ final class AppModel {
             refresh()
             reloadUnfinishedJobs()
             startTextIndexing()
+            serverArchive.opened(url, marker: marker)
             return true
         } catch {
+            isServerCopy = false
+            serverArchive.opened(nil, marker: nil)
             reader = nil
             archiveRoot = url
             openError = "\(error)"
@@ -569,6 +598,63 @@ final class AppModel {
     }
 
     func chooseArchive() { openArchive() }
+
+    // MARK: The copy of a server's archive (`ServerArchiveModel`)
+
+    /// Says so when something would decide on a copy. The buttons are grey there; this is for what
+    /// gets here all the same.
+    func refuseOnCopy() -> Bool {
+        if isServerCopy { actionError = ServerArchiveModel.notYet }
+        return isServerCopy
+    }
+
+    /// The writer for a pass over the copy, as a fetch has it: nothing else writes meanwhile.
+    /// nil: MailKeeper is busy, or another archive is open. A cancelled caller cancels the work.
+    func withCopyWriter<T: Sendable>(_ root: URL, _ work: @escaping @Sendable (ArchiveWriter) async throws -> T) async throws -> T? {
+        guard isServerCopy, archiveRoot == root, !actionRunning, !syncRunning, !importRunning else { return nil }
+        syncRunning = true
+        defer { syncRunning = false }
+        await pauseTextIndexing()?.value
+        return try await Self.writing(root, work)
+    }
+
+    /// In a function of its own: the writer and its lock are gone when it returns.
+    private nonisolated static func writing<T: Sendable>(_ root: URL, _ work: @Sendable (ArchiveWriter) async throws -> T) async throws -> T {
+        try await work(ArchiveWriter(layout: ArchiveLayout.open(at: root, create: false)))
+    }
+
+    /// Back to the archive used before. Without one: a copy that was kept stays open, now an
+    /// ordinary archive; otherwise none is.
+    func leaveCopy(forget: Bool) async {
+        guard let root = archiveRoot else { return }
+        await pauseTextIndexing()?.value  // it writes into the copy
+        isServerCopy = false
+        serverArchive.opened(nil, marker: nil)
+        if forget {
+            knownArchives.removeAll { $0.path == root.path }
+            saveKnownArchives()
+        }
+        for archive in knownArchives where archive.path != root.path {  // `switchTo` says what is wrong with one
+            switchTo(archive)
+            if reader != nil, archiveRoot != root { return }
+        }
+        guard forget else { open(root, create: false); return }
+        reader = nil
+        archiveRoot = nil
+        openError = nil
+        defaults.removeObject(forKey: Self.bookmarkKey)
+        accounts = []
+        accountConfigs = []
+        stats = nil
+        messageIDs = []
+        groups = []
+        groupDetail = nil
+        cleanupOverview = nil
+        selectedMessageID = nil
+        selectedMessageIDs = []
+        listGeneration += 1
+        contentGeneration += 1
+    }
 
     // MARK: Data
 
@@ -1233,6 +1319,7 @@ final class AppModel {
     // MARK: Import
 
     func startImport(_ kind: ImportKind) {
+        guard !refuseOnCopy() else { return }
         guard let root = archiveRoot, reader != nil, !importRunning, !syncRunning, !actionRunning else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = kind != .mbox
@@ -1321,7 +1408,7 @@ final class AppModel {
     /// `everywhere` (server delete only): the archive trash follows for the same mails.
     func plan(_ kind: ActionKind, filter: MessageFilter, title: String, graceDays: Int = 30, restore: RestoreOptions = RestoreOptions(),
               everywhere: Bool = false) {
-        guard let reader else { return }
+        guard let reader, !refuseOnCopy() else { return }
         do {
             let planned: (ActionJob, ActionPlanSummary)
             switch kind {
@@ -1469,7 +1556,7 @@ final class AppModel {
     /// The user's go: store the job, run it in the background (the PDF queue pauses, like for
     /// import and sync), show the result.
     func execute(_ plan: PlannedAction) {
-        guard let root = archiveRoot else { return }
+        guard let root = archiveRoot, !refuseOnCopy() else { return }
         guard !actionRunning, !syncRunning, !importRunning else {  // say so, a click must not vanish (review 6.7 S6)
             actionError = actionRunning
                 ? String(localized: "Gerade läuft „\(actionProgress?.title ?? String(localized: "eine Aktion"))“ – bitte danach noch einmal (oder mit × anhalten).")
@@ -1587,7 +1674,7 @@ final class AppModel {
     /// half the mails that half had to leave (the writer checks each again).
     func retryFailed(_ job: ActionJob, followUp: ActionJob? = nil) {
         let failed = job.items.filter { $0.state == .failed }
-        guard !failed.isEmpty else { return }
+        guard !failed.isEmpty, !refuseOnCopy() else { return }
         let items = failed.enumerated().map { n, item -> ActionItem in
             var i = item
             i.id = n
@@ -1627,6 +1714,7 @@ final class AppModel {
     }
 
     func resume(_ job: ActionJob) {
+        guard !refuseOnCopy() else { return }
         pendingPlan = PlannedAction(job: job, summary: ActionPlanSummary(messages: job.open.count, archiveOnly: 0, perAccount: Self.perTarget(job.open)),
                                     filter: MessageFilter(ids: []), examples: [], stored: true)
     }
@@ -1663,7 +1751,7 @@ final class AppModel {
     /// Deleting for good asks for Touch ID or the password first (ADR-0006).
     func purgeSelection() async {
         // only what is in the trash, whatever the list shows (the writer checks again)
-        guard let reader, let trashed = try? Set(reader.trashedIdentities()),
+        guard !refuseOnCopy(), let reader, let trashed = try? Set(reader.trashedIdentities()),
               let identities = try? reader.identities(of: actionSelection).filter(trashed.contains), !identities.isEmpty else { return }
         guard await authenticate(String(localized: "\(identities.count) Mails endgültig aus dem Archiv löschen")) else { return }
         withWriter { _ = try await $0.purge(identities) }
@@ -1672,7 +1760,7 @@ final class AppModel {
     /// The trash view's period, saved in the archive. A shorter one that would purge mails at
     /// once is a permanent delete like any other: Touch ID or the password first (ADR-0006).
     func changeTrashDays(_ days: Int?) async {
-        guard days != trashDays || trashSettingsUnreadable, let root = archiveRoot, let reader else { return }
+        guard days != trashDays || trashSettingsUnreadable, !refuseOnCopy(), let root = archiveRoot, let reader else { return }
         if let days {
             // unknown is not "none": a count that fails asks like one that finds mails
             let due: Int? = try? reader.trashedCount(olderThan: days)
@@ -1699,7 +1787,7 @@ final class AppModel {
     }
 
     func emptyTrash() async {
-        guard let reader, let identities = try? reader.trashedIdentities(), !identities.isEmpty else { return }
+        guard !refuseOnCopy(), let reader, let identities = try? reader.trashedIdentities(), !identities.isEmpty else { return }
         guard await authenticate(String(localized: "Den Papierkorb des Archivs leeren (\(identities.count) Mails)")) else { return }
         withWriter { _ = try await $0.purge(identities) }
     }
@@ -1725,6 +1813,7 @@ final class AppModel {
     /// Runs `work` with the archive's writer (background indexing paused meanwhile) and says what
     /// went wrong — also that MailKeeper is busy, which used to drop the request silently.
     func writeNow(_ work: @escaping @Sendable (ArchiveWriter) async throws -> Void) async -> String? {
+        guard !isServerCopy else { return ServerArchiveModel.notYet }
         guard let root = archiveRoot else { return nil }
         guard !actionRunning, !syncRunning, !importRunning else {
             return String(localized: "MailKeeper ist gerade beschäftigt (Abruf, Import oder eine Aktion) – bitte gleich noch einmal.")
@@ -1972,6 +2061,7 @@ final class AppModel {
 
     /// Notes, terms, rules and relations from a file; returns a message for the view.
     func importMemory() async -> String? {
+        guard !isServerCopy else { return ServerArchiveModel.notYet }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
@@ -2015,11 +2105,13 @@ final class AppModel {
     func startTextIndexing() {
         guard let root = archiveRoot, let reader, textIndexTask == nil, !syncRunning, !importRunning, !actionRunning else { return }
         textStats = try? reader.attachmentTextStats()
-        let trashDays = self.trashDays
+        // On a copy only what fills this Mac's own index: the server empties the trash, and the
+        // person's rules decide there.
+        let isServerCopy = self.isServerCopy, trashDays = isServerCopy ? nil : self.trashDays
         let expired = trashDays != nil && (stats?.trashed ?? 0) > 0  // may hold mail past the period to purge
         let rules = ((try? reader.heuristicPendingCount()) ?? 0) > 0  // categories by rule (5.4)
         let headers = ((try? reader.headerFieldsPending()) ?? 0) > 0  // authentication and delivery (6.3)
-        let categoryRules = ((try? reader.rules()) ?? []).contains { !$0.action.isDestructive }  // the user's rules (6.5b)
+        let categoryRules = !isServerCopy && ((try? reader.rules()) ?? []).contains { !$0.action.isDestructive }  // the user's rules (6.5b)
         let warnings = !warningsRefreshed  // once per launch: the own servers may have changed since (review 6 B1)
         let pdfs = (textStats?.pending ?? 0) > 0 && PDFTextClient.isBundled
         // vectors for semantic search (5.7): only with an endpoint, never on the Mac's model
@@ -2044,7 +2136,7 @@ final class AppModel {
                 if headers {  // reads only each mail's header: a minute or two for 40k
                     while try await writer.indexHeaderFields() > 0 { try Task.checkCancellation() }
                 }
-                if categoryRules || rules, try await writer.applyCategoryRules() > 0 {  // after the rules: the user's rules win
+                if !isServerCopy, categoryRules || rules, try await writer.applyCategoryRules() > 0 {  // after the rules: the user's rules win
                     await MainActor.run { self?.contentGeneration += 1 }
                 }
                 if warnings || headers {
@@ -2442,7 +2534,7 @@ final class AppModel {
     /// "Kein Spam → zurück": one mail at once (checked, queued, logged); several through the plan.
     /// The target is where the mail lay before on that account, else INBOX (6.8).
     func rescueSelection() {
-        guard let reader, !actionSelection.isEmpty else { return }
+        guard let reader, !actionSelection.isEmpty, !refuseOnCopy() else { return }
         do {
             // only what lies in a spam folder: a mixed selection must not journal "kein Spam" for
             // INBOX mail that was never judged (review 5.9 S2)
@@ -2531,7 +2623,7 @@ final class AppModel {
     /// "Ist Spam": the user's decision (journalled) — and, for mail on a server outside its spam
     /// folder, the move there (6.4, ADR-0006 §9): one mail at once, several through the plan.
     func markSpamSelection() {
-        guard let reader, !actionSelection.isEmpty else { return }
+        guard let reader, !actionSelection.isEmpty, !refuseOnCopy() else { return }
         do {
             let ids = actionSelection
             let inJunk = Set(try reader.messageIDs(MessageFilter(text: "is:junk ", ids: ids)))
@@ -2767,6 +2859,7 @@ final class AppModel {
     }
 
     func addAccount(_ account: AccountConfig, password: String) throws {
+        guard !isServerCopy else { throw ArchiveError.copyIsReadOnly }
         guard let layout = reader?.layout else { return }
         try AccountStore(layout: layout).add(account)
         try credentials.save(password, for: account)
@@ -2776,6 +2869,7 @@ final class AppModel {
     /// A Gmail account that signs in with Google (7.1, ADR-0012): the refresh token and, where
     /// the client has one, the client secret go into the keychain — never into the archive.
     func addAccount(_ account: AccountConfig, tokens: OAuthTokens, clientSecret: String?) throws {
+        guard !isServerCopy else { throw ArchiveError.copyIsReadOnly }
         guard let layout = reader?.layout else { return }
         guard let refresh = tokens.refreshToken else { throw OAuthError.noRefreshToken(account.id) }
         try AccountStore(layout: layout).add(account)
@@ -2854,6 +2948,7 @@ final class AppModel {
 
     /// Fetches new mail from all configured accounts, one after another, read-only.
     func syncAll() {
+        guard !isServerCopy else { return serverArchive.fetch() }  // the server fetches, this Mac does not
         guard let root = archiveRoot, reader != nil, !syncRunning, !importRunning, !accountConfigs.isEmpty else { return }
         guard !actionRunning else {  // say so instead of doing nothing (review 6.7 S6)
             syncMessage = String(localized: "Gerade läuft „\(actionProgress?.title ?? String(localized: "eine Aktion"))“ – Abrufen geht danach (oder mit × anhalten).")

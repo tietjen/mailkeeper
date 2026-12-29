@@ -41,25 +41,25 @@ struct MemorySettings: View {
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 if ids.count == 1, let item = model.memoryItems.first(where: { $0.id == ids.first }), Self.editable(item) {
-                    Button("Bearbeiten …") { draft = NoteDraft(item) }
+                    Button("Bearbeiten …") { draft = NoteDraft(item) }.decides(model)
                 }
-                Button("Vergessen") { forget(ids) }
+                Button("Vergessen") { forget(ids) }.decides(model)
             } primaryAction: { ids in
-                if ids.count == 1, let item = model.memoryItems.first(where: { $0.id == ids.first }), Self.editable(item) { draft = NoteDraft(item) }
+                if !model.isServerCopy, ids.count == 1, let item = model.memoryItems.first(where: { $0.id == ids.first }), Self.editable(item) { draft = NoteDraft(item) }
             }
             HStack {
                 Button("Notiz …") { draft = NoteDraft(kind: .preference) }
-                    .help("Etwas, das MailKeeper wissen soll, z. B. „Mails vom Steuerberater sind wichtig“")
+                    .decides(model, help: "Etwas, das MailKeeper wissen soll, z. B. „Mails vom Steuerberater sind wichtig“")
                 Button("Begriff …") { draft = NoteDraft(kind: .vocabulary) }
-                    .help("Ein Wort, das du benutzt, z. B. „Firma = das Proton-Konto“")
+                    .decides(model, help: "Ein Wort, das du benutzt, z. B. „Firma = das Proton-Konto“")
                 Button("Vergessen") { forget(selection) }.disabled(selection.isEmpty)
-                    .help("Nicht mehr verwenden und nicht mehr zeigen – deine Entscheidung an der Mail selbst bleibt")
+                    .decides(model, help: "Nicht mehr verwenden und nicht mehr zeigen – deine Entscheidung an der Mail selbst bleibt")
                 Spacer()
                 Button("Exportieren …") { message = model.exportMemory() }
                     .help("Alles hier als JSON-Datei sichern")
                 Button("Importieren …") { Task { message = await model.importMemory() } }
-                    .help("Notizen, Begriffe, Regeln und Beziehungen aus einer exportierten Datei übernehmen – MailKeeper zeigt vorher, was drinsteht; Beispiele gehören zum Archiv, aus dem sie stammen")
-                Button("Alles vergessen …") { confirmForgetAll = true }.disabled(forgettable.isEmpty)
+                    .decides(model, help: "Notizen, Begriffe, Regeln und Beziehungen aus einer exportierten Datei übernehmen – MailKeeper zeigt vorher, was drinsteht; Beispiele gehören zum Archiv, aus dem sie stammen")
+                Button("Alles vergessen …") { confirmForgetAll = true }.disabled(forgettable.isEmpty).decides(model)
             }
             if let message { Text(DisplayText.safe(message)).font(.callout).foregroundStyle(.secondary) }
         }
@@ -209,6 +209,7 @@ private struct NoteEditor: View {
 
 /// "Warum?" at a model's category (6.2): what it saw from the memory, each with "Vergessen".
 struct WhyPopover: View {
+    let model: AppModel
     let lines: [AppModel.WhyLine]
     let forget: (String) -> Void
 
@@ -229,7 +230,7 @@ struct WhyPopover: View {
                     Spacer(minLength: 12)
                     if line.forgettable {
                         Button("Vergessen") { forget(line.id) }.controlSize(.small)
-                            .help("Nicht mehr verwenden – die Entscheidung an der Mail selbst bleibt")
+                            .decides(model, help: "Nicht mehr verwenden – die Entscheidung an der Mail selbst bleibt")
                     }
                 }
             }

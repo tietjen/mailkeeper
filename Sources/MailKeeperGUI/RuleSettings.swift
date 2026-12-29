@@ -24,7 +24,7 @@ struct RuleSettings: View {
                     if r.action.isDestructive {
                         let ready = model.ruleReady[r.id] ?? 0
                         Button(ready == 0 ? "nichts bereit" : "\(ready) bereit – ausführen …") { model.runRule(r) }
-                            .controlSize(.small).disabled(ready == 0 || model.actionRunning)
+                            .controlSize(.small).disabled(ready == 0 || model.actionRunning).decides(model)
                     } else {
                         Text("läuft von selbst").foregroundStyle(.secondary)
                     }
@@ -33,14 +33,14 @@ struct RuleSettings: View {
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 if ids.count == 1, let r = active.first(where: { $0.id == ids.first }) {
-                    Button("Bearbeiten …") { draft = RuleDraft(r) }
-                    Button("Löschen") { Task { message = await model.forgetRule(r.id) } }
+                    Button("Bearbeiten …") { draft = RuleDraft(r) }.decides(model)
+                    Button("Löschen") { Task { message = await model.forgetRule(r.id) } }.decides(model)
                 }
             } primaryAction: { ids in
-                if ids.count == 1, let r = active.first(where: { $0.id == ids.first }) { draft = RuleDraft(r) }
+                if !model.isServerCopy, ids.count == 1, let r = active.first(where: { $0.id == ids.first }) { draft = RuleDraft(r) }
             }
             HStack {
-                Button("Neue Regel …") { draft = RuleDraft() }
+                Button("Neue Regel …") { draft = RuleDraft() }.decides(model)
                 Spacer()
                 if model.loadingRules { ProgressView().controlSize(.small) }
             }
@@ -82,8 +82,8 @@ struct RuleSuggestionRow: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
-            Button("Übernehmen …", action: edit).controlSize(.small)
-            Button("Ablehnen") { Task { message = await model.rejectRule(suggestion) } }.controlSize(.small)
+            Button("Übernehmen …", action: edit).controlSize(.small).decides(model)
+            Button("Ablehnen") { Task { message = await model.rejectRule(suggestion) } }.controlSize(.small).decides(model)
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).stroke(.separator))

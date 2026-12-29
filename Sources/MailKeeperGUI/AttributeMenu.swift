@@ -19,7 +19,7 @@ struct AttributeMenu: View {
             AttributeMenuItems(model: model, options: options, copy: copy)
             if !actions.isEmpty {
                 Divider()
-                ForEach(actions) { a in Button(a.title, action: a.action) }
+                ForEach(actions) { a in Button(a.title, action: a.action).decides(model) }
             }
         } label: {
             HStack(spacing: 3) {
