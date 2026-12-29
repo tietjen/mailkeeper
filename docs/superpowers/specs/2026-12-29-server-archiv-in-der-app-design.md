@@ -193,6 +193,8 @@ bleiben Personen, Speicherorte, das Ziel in Paperless und der Schalter aus Absch
   als jemand anderes anmelden.
 - Sonst gelten die Tore von ADR-0020: nur Loopback, erreichbar über Ziti, erlaubte Hostnamen, keine Anfragen
   von Webseiten, begrenzte Größen und Verbindungen.
+- *Nach dem Review geändert:* Freigabeseite und Geräte-Schnittstelle haben je einen eigenen Port statt eines
+  Ports mit zwei Namen, siehe ADR-0022 (Entscheidung 9).
 - Protokolliert werden Gerät, Aktion und Anzahl, nie Betreff oder Adressen.
 
 ### 8. Umzug eines lokalen Archivs

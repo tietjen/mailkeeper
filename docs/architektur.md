@@ -147,9 +147,14 @@ deshalb eine **vollständige Kopie** des Server-Archivs und zeigt sie wie jedes 
   Index baut der Mac daraus selbst. Lesen und Suchen gehen deshalb auch ohne Verbindung.
 - **Du gibst dein Gerät selbst frei.** Die App zeigt einen Code, du meldest dich auf der Seite des
   Servers an und bestätigst ihn. Das Token gilt für dieses Gerät und deine Mails. Das
-  Verwaltungs-Token liest keine Mails und gibt keine Geräte frei.
+  Verwaltungs-Token liest keine Mails und gibt keine Geräte frei. Die Seite hat einen eigenen Port, den nur
+  der Anmelde-Proxy erreicht; am Port der Geräte gibt es sie nicht.
+- **Lücken stehen dabei.** Kann der Server eine Mail nicht liefern, steht in der Statuszeile „1 Mail fehlt“,
+  und die App fragt weiter danach. Beim Prüfen löscht sie nichts: Eine beschädigte Datei hebt sie auf, bis
+  eine gute da ist, eine unlesbare lässt sie liegen.
 - **Ein älterer Stand auf dem Server löscht hier nichts.** Kommt er aus einem Backup zurück, legt die App ihr bisheriges
-  Journal beiseite und sagt, wie viele Mails es nur noch hier gibt.
+  Journal beiseite und sagt, wie viele Mails es nur noch hier gibt. Ginge beim Löschen der Kopie mehr verloren,
+  als der Dialog gesagt hat, fragt sie ein zweites Mal.
 - **Sperren löscht nicht.** Ein gesperrtes Gerät bekommt nichts Neues, behält aber seine Kopie.
 
 ## Aktionen, die etwas verändern

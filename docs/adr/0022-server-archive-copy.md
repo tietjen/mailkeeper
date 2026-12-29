@@ -25,8 +25,8 @@ the Mac reads. Deciding from the Mac comes in stage 2, moving a local archive ov
 3. **The server says which message a file is.** Two mails can share a Message-ID, and which of them
    gets the plain identity depends on the order they came in. The copy loads the newest first and would
    judge differently, so it takes the identity from the server and never guesses.
-4. **An interface of its own, `access`,** beside the admin API: another listener, other tokens. Without
-   the section in the configuration there is no listener and nothing changes. It returns an overview,
+4. **An interface of its own, `access`,** beside the admin API: listeners of its own, other tokens. Without
+   the section in the configuration there is none of them and nothing changes. It returns an overview,
    pieces of the journal and mails, and takes "fetch now", which fetches this person's accounts only
    and does not delay the others' regular run. The gates are those of ADR-0020: loopback, configured
    `Host` names, no request with an `Origin`.
@@ -46,8 +46,13 @@ the Mac reads. Deciding from the Mac comes in stage 2, moving a local archive ov
 8. **The admin token reads no mail and approves nothing.** It lists devices (`GET /v1/devices`) and
    revokes them (`DELETE /v1/devices/{id}`). The app has no page for that yet. People revoke their own
    devices at `/geraete`.
-9. **One port, two names.** The same listener serves the page and the device interface; the `Host`
-   decides which. The configuration refuses one name for both.
+9. **Two ports.** `listen` serves the device interface, `pagesListen` the page where people approve
+   devices. The overlay forwards the port of `listen` as it is, and whoever calls writes the `Host`
+   header. At first both shared that port and the `Host` decided: then anyone who may dial the service
+   and learns the proxy's secret could approve a device for anybody. Now only the sign-in proxy reaches
+   the page. On the port of the devices `/geraete` is answered like any path that does not exist,
+   whatever `Host`, secret or header comes along, and `/v1/…` does not exist on the page's port. Both
+   still check the `Host`, and the configuration still refuses one name for both.
 10. **The log names device, action and numbers,** for the page also the person's id. Never a subject, an
     address, a path, a code or a mail's checksum.
 
@@ -60,14 +65,23 @@ someone else.
   The app looks every minute; until then the status line says how old the state is.
 - **A mail is damaged or unreadable on the server:** it is asked for twice, then left out, and the
   others go on. About every ten minutes the app tries again. Three mails the server answers with an error
-  (5xx) end the run, because then it is the server's trouble. The app does not name the mail: it says
-  above search results that the copy is incomplete, and does not offer to keep the copy when disconnecting.
+  (5xx) end the run, because then it is the server's trouble. The status line says how many are missing
+  ("Stand 14:05 · 1 Mail fehlt"), its help text that the app goes on asking. It does not name the mails.
+  Above search results it says that the copy is incomplete, and it does not offer to keep the copy when
+  disconnecting.
 - **A mail on the Mac is damaged:** "Kopie prüfen" reads every mail and loads the damaged ones again.
+  Damaged is only what was read to its end and is something else. The app moves such a file aside, to
+  `<sha256>.eml.damaged` beside its old place, and removes it when the server has sent a good one or the
+  mail was deleted there for good: if the server no longer has it, this is all there is of it. Aside,
+  and not left in place, because everything else takes a file in place for the mail.
+- **A mail on the Mac cannot be read** (the disk, a permission, too many open files): that says nothing
+  about the mail. It stays as it is, is not loaded again, and the result of the check says how many there are.
 - **The server's archive is older than the copy, or has another history** (restored from a backup): the
   app compares checksums of what it has already read. The copy's journal is set aside as `journal-<time>`
   in the copy's folder, never deleted, and the server's is read from the start. Mails that are on this disk
-  are not loaded again. The app says how many mails exist only here. Their files stay, but no list shows
-  them, and sending them back is not built yet. As long as no run gets through, this happens at most
+  are not loaded again. The app says how many mails exist only here, counted anew after each run from all
+  journals set aside: a mail that is back on the server no longer counts. Their files stay, but no list
+  shows them, and sending them back is not built yet. As long as no run gets through, this happens at most
   once in 6 hours, so that a server in disorder does not empty the copy again and again.
 - **The disk is too small:** checked before the first load. Needed is the size of the archive, a quarter
   more, and 1 GiB.
@@ -78,33 +92,40 @@ someone else.
 
 Revoking ends the access, not the copy. Everything loaded until then stays on the Mac and can be read
 there; nothing new arrives. The server cannot delete it. Only the person can: "Trennen" deletes the
-copy or, if it is complete, keeps it as an ordinary archive. It also revokes the device. If the server does
-not answer, the app says that the device stays approved there.
+copy or, if it is complete, keeps it as an ordinary archive. Before deleting, the app names what exists
+only here, and looks once more when the person has agreed. If more would be lost than the dialog said, it
+deletes nothing and asks a second time with the new number. Disconnecting also revokes the device. If the
+server does not answer, the app says that the device stays approved there.
 
 ## For operators
 
 ```json
 "access": {
   "listen": "127.0.0.1:8110",
+  "pagesListen": "127.0.0.1:8111",
   "allowedHosts": ["access.example.ziti:8729"],
   "devicesFile": "/state/access/devices.json"
 }
 ```
 
-- All three keys are required. `listen` is loopback, with a port no other listener uses. `allowedHosts` are
-  the names with port under which the app reaches it. `devicesFile` lies outside every archive,
-  `secretsDirectory`, `paperless.ledgerDirectory` and the admin API's `secrets` folder.
+- All four keys are required. `listen` (devices) and `pagesListen` (the page) are loopback, each with a port
+  no other listener uses. The overlay gets the port of `listen` and never that of `pagesListen`.
+  `allowedHosts` are the names with port under which the app reaches `listen`. `devicesFile` lies outside
+  every archive, `secretsDirectory`, `paperless.ledgerDirectory` and the admin API's `secrets` folder.
 - `access` needs `mcp.web`: `host` (the page is `https://<host>/geraete`), `userHeader` and
   `proxySecretFile`. The people come from `mcp.users`, the times shown from `mcp.timeZone`. The container of
   `mailkeeperd` must be able to read the proxy secret, too. Without it, or without `mcp.web`,
   `mailkeeperd` does not start.
-- **The sign-in proxy must send `/geraete` and everything below it to the port of `access`;** the rest of
-  that name still goes to `mailkeeper-mcp`. It must pass the `Host` on. The conditions in ADR-0018 hold
+- **Roll out `mailkeeperd` and `mailkeeper-mcp` together.** Both read this file and refuse keys they do not
+  know: one from before this change does not start with a configuration that has `access`.
+- **The sign-in proxy must send `/geraete` and everything below it to the port of `pagesListen`;** the rest
+  of that name still goes to `mailkeeper-mcp`. It must pass the `Host` on. The conditions in ADR-0018 hold
   here as well.
-- **Size:** at most 32 connections, and no answer above 8 MiB: 256 MiB of answers at once. Each is copied
-  once for sending, so allow for up to 512 MiB on top of what `mailkeeperd` needs itself. This is worked
-  out from the code, not measured. A Mac loads four pieces at a time. A silent connection is closed after 15
-  minutes, which leaves slow lines enough time.
+- **Size:** on `listen` at most 32 connections, and no answer above 8 MiB: 256 MiB of answers at once. Each
+  is copied once for sending, so allow for up to 512 MiB on top of what `mailkeeperd` needs itself. This is
+  worked out from the code, not measured. A Mac loads four pieces at a time. A silent connection is closed after 15
+  minutes, which leaves most slow lines enough time (see the limits below). `pagesListen` takes at most 8
+  connections and forms of 4 KiB, and closes a silent connection after one minute.
 - `devicesFile` belongs in the backup. If it cannot be read, `mailkeeperd` does not start. If it is missing,
   the list starts empty and everyone approves their devices again.
 
@@ -125,6 +146,10 @@ not answer, the app says that the device stays approved there.
   the second was purged. An ordinary rebuild does the same.
 - A single purge of a mail with more than about 150,000 places makes a journal line above 8 MiB. It cannot
   be transferred, and the copy stops there.
+- **A very slow line does not get past large mails.** The app asks for four pieces of up to 8 MiB at a time,
+  and all four must arrive within 15 minutes (900 s). That takes about 300 kbit/s. On a slower line they are
+  cut off, the run ends, and the next one starts these mails over. Older mails, which come after them, do
+  not arrive either.
 - **The code stands in the page's address.** An access log of the sign-in proxy holds it. It is valid for five
   minutes and useless without signing in.
 - **An app from before this change does not know `copy.json`.** It would take the copy for an ordinary

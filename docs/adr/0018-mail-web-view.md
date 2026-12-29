@@ -113,7 +113,8 @@ content (ADR-0003: the app shows it with no scripts and no network).
 - The sandboxed frame has a fixed height (no script may measure the content); long mails scroll
   inside it.
 - The same sign-in, host name and proxy secret serve the page on which people approve their devices. That
-  page (`/geraete`) is `mailkeeperd`'s, so the proxy must send it there (ADR-0022).
+  page (`/geraete`) is `mailkeeperd`'s and has a port of its own, `access.pagesListen`, so the proxy must
+  send it there (ADR-0022).
 - No search and no list here: the view answers links. A browsable archive is the app's job
   (Phase 5) or Kastelain's.
 
