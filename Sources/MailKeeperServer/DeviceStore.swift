@@ -90,7 +90,7 @@ public actor DeviceStore {
         repeat { code = String((0..<8).map { _ in Self.codeAlphabet.randomElement()! }) } while requests[code] != nil
         let expires = second(now()).addingTimeInterval(Self.codeLife)
         requests[code] = Request(name: short, tokenDigest: digest, expires: expires)
-        return ("\(code.prefix(4))-\(code.suffix(4))", expires)
+        return (Self.shown(code), expires)
     }
 
     public func pending(code: String) -> (name: String, expires: Date)? {
@@ -174,7 +174,9 @@ public actor DeviceStore {
     }
 
     /// As typed by a person: hyphen, spaces and case do not matter.
-    private static func typed(_ code: String) -> String { code.uppercased().filter { $0 != "-" && !$0.isWhitespace } }
+    static func typed(_ code: String) -> String { code.uppercased().filter { $0 != "-" && !$0.isWhitespace } }
+
+    static func shown(_ key: String) -> String { "\(key.prefix(4))-\(key.suffix(4))" }
 
     /// In constant time, like the admin's token.
     private static func same(_ a: String, _ b: String) -> Bool {

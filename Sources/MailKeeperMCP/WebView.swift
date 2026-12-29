@@ -1,11 +1,7 @@
 import Foundation
 import MailKeeperHTTP
-#if canImport(CryptoKit)
-import CryptoKit
-#else
-import Crypto
-#endif
 import MailKeeperKit
+import MailKeeperServer
 
 /// The web view of one mail (ADR-0018): the clickable target of links from Paperless and
 /// Kastelain. Read-only, like the connector, and on loopback only, behind an oauth2-proxy
@@ -39,7 +35,7 @@ public struct MailWebView: Sendable {
     let userHeader: String
     let timeZone: TimeZone
     let log: @Sendable (String) -> Void
-    let proxySecretDigest: [UInt8]
+    let gate: ProxyGate
     /// Person and SHA-256 of an attachment → the address of its Paperless document, if any (ADR-0019).
     let paperlessLink: (@Sendable (String, String) -> String?)?
     let shortLinks: ShortLinks
@@ -50,10 +46,7 @@ public struct MailWebView: Sendable {
     public init(archives: ArchiveAccess, users: [String: String], host: String,
                 userHeader: String = "X-Forwarded-Preferred-Username", proxySecret: String, timeZone: TimeZone,
                 log: @escaping @Sendable (String) -> Void, paperlessLink: (@Sendable (String, String) -> String?)? = nil) throws {
-        guard proxySecret.count >= 32, !proxySecret.contains(where: { $0.isWhitespace || $0 == ":" }) else {
-            throw Refusal("misconfigured", "the proxy secret must be at least 32 characters, without spaces or colons")
-        }
-        self.proxySecretDigest = Array(SHA256.hash(data: Data(proxySecret.utf8)))
+        do { gate = try ProxyGate(secret: proxySecret) } catch let error as ConfigError { throw Refusal("misconfigured", error.description) }
         self.archives = archives
         self.users = users
         self.host = host.lowercased()
@@ -126,7 +119,7 @@ public struct MailWebView: Sendable {
             return r
         }
         // the proxy, not a neighbour on the pod's loopback: before any header is believed
-        guard proxyAuthorized(request.header("authorization")) else {
+        guard gate.authorized(request.header("authorization")) else {
             entry.result = "proxy_secret"
             return page(401, title: "Nicht angemeldet", message: "Die Anmeldung fehlt.")
         }
@@ -197,19 +190,6 @@ public struct MailWebView: Sendable {
             entry.cause = cause(error)
             return page(500, title: "Fehler", message: "Die Mail konnte nicht angezeigt werden.")
         }
-    }
-
-    /// `Basic base64(<user>:<secret>)`; only the secret counts (the user part is the proxy's).
-    func proxyAuthorized(_ authorization: String?) -> Bool {
-        guard let authorization, authorization.count < 4_096 else { return false }
-        let parts = authorization.split(separator: " ", maxSplits: 1)
-        guard parts.count == 2, parts[0].lowercased() == "basic",
-              let decoded = Data(base64Encoded: String(parts[1]).trimmingCharacters(in: .whitespaces)),
-              let colon = decoded.lastIndex(of: UInt8(ascii: ":")) else { return false }  // the secret has none
-        let got = Array(SHA256.hash(data: decoded[decoded.index(after: colon)...]))
-        var diff: UInt8 = 0
-        for (a, b) in zip(got, proxySecretDigest) { diff |= a ^ b }
-        return diff == 0
     }
 
     static func stripPort(_ host: String) -> String {
