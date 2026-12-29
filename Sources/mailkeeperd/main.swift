@@ -118,8 +118,7 @@ default:
             exit(2)
         }
         do {
-            let secret = FileManager.default.contents(atPath: web.proxySecretFile).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let pages = try DevicePages(store: devices, web: web, users: mcp.users, proxySecret: secret.trimmingCharacters(in: .whitespacesAndNewlines),
+            let pages = try DevicePages(store: devices, web: web, users: mcp.users, proxySecret: ProxyGate.secret(from: web.proxySecretFile),
                                         timeZone: zone) { print($0) }
             let api = try AccessAPI(config: config, devices: devices, trigger: trigger) { print($0) }
             // Small answers for people who click: as the web view of a mail has it.

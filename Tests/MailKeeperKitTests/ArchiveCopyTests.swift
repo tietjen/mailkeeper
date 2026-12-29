@@ -444,7 +444,8 @@ struct ArchiveCopyApplyTests {
 
     /// A disk that does not answer, or a file nobody may read, says nothing about the mail: only one that
     /// was read to its end, and is another, is damaged.
-    @Test func aMailThatCannotBeReadIsLeftAlone() async throws {
+    @Test(.enabled(if: getuid() != 0, "root reads a file without permissions"))
+    func aMailThatCannotBeReadIsLeftAlone() async throws {
         let origin = try await origin(), copy = try await emptyCopy(), fm = FileManager.default
         try await copyAll(from: origin, to: copy, chunk: 1_000)
         let unread = try sha("In beiden Konten", in: origin), gone = try sha("Abgelegt", in: origin)

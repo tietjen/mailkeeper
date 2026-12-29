@@ -172,6 +172,22 @@ struct DevicePageTests {
         }
     }
 
+    /// The start of `mailkeeperd` ends here: the log has to name the file, and never what is in it.
+    @Test(.enabled(if: getuid() != 0, "root reads a file without permissions"))
+    func aSecretThatCannotBeReadIsSaid() throws {
+        let site = try Site(), file = site.file.deletingLastPathComponent().appending(path: "proxy-secret")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let unread = ConfigError("mcp.web: proxySecretFile (\(file.path)) cannot be read")
+        #expect(throws: unread) { try ProxyGate.secret(from: file.path) }
+        try Data("\(proxySecret)\n".utf8).write(to: file)
+        #expect(try ProxyGate.secret(from: file.path) == proxySecret)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        #expect(throws: unread) { try ProxyGate.secret(from: file.path) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try Data([0xFF, 0xFE, 0x41]).write(to: file)
+        #expect(throws: ConfigError("mcp.web: proxySecretFile (\(file.path)) is not text")) { try ProxyGate.secret(from: file.path) }
+    }
+
     @Test func aUserWithoutAnArchiveGets403() async throws {
         let site = try Site()
         let code = try await site.ask()

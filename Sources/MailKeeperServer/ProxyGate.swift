@@ -19,6 +19,13 @@ public struct ProxyGate: Sendable {
         secretDigest = Array(SHA256.hash(data: Data(secret.utf8)))
     }
 
+    /// From its file (`mcp.web.proxySecretFile`). The error names the file, never what is in it.
+    public static func secret(from file: String) throws -> String {
+        guard let data = FileManager.default.contents(atPath: file) else { throw ConfigError("mcp.web: proxySecretFile (\(file)) cannot be read") }
+        guard let text = String(data: data, encoding: .utf8) else { throw ConfigError("mcp.web: proxySecretFile (\(file)) is not text") }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// `Basic base64(<user>:<secret>)`; only the secret counts (the user part is the proxy's).
     /// Compared in constant time.
     public func authorized(_ authorization: String?) -> Bool {
