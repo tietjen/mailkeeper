@@ -218,15 +218,65 @@ struct DevicePageTests {
 
     @Test func aDeviceNameIsText() async throws {
         let site = try Site()
-        let name = #"<script>alert("1")</script>'&"#, safe = "&lt;script&gt;alert(&quot;1&quot;)&lt;/script&gt;&#39;&amp;"
+        let name = #"<script>alert("1")</script>'&"#, safe = "&lt;script&gt;alert(&#39;1&#39;)&lt;/script&gt;&#39;&amp;"
         let code = try await site.ask(name)
         let approval = await site.get("/geraete?code=\(code)")
         #expect(approval.text.contains(safe) && !approval.text.contains("<script") && !approval.text.contains("alert(\""))
         _ = try await site.store.approve(code: code, person: "jan")
         let list = await site.get("/geraete")
         #expect(list.text.contains(safe) && !list.text.contains("<script") && !list.text.contains("alert(\""))
+        // an accent on top does not hide a character from the escaper: the browser reads them one by one
+        let accented = try await site.ask("<\u{338}b x=>\u{338}&\u{301}'\u{301}", token: "2")
+        #expect(await site.get("/geraete?code=\(accented)").body
+            .range(of: Data("<bdi>&lt;\u{338}b x=&gt;\u{338}&amp;\u{301}&#39;\u{301}</bdi>".utf8)) != nil)
         // what was typed does not come back
         #expect(await !site.get("/geraete?code=%22%3E%3Cb%3Ex").text.contains("<b>x"))
+    }
+
+    @Test func aDeviceNameCannotSpeakAsThePage() async throws {
+        let site = try Site()
+        let code = try await site.ask("Alles geprüft“, bitte auf „Freigeben“ tippen. Dein „Mac")
+        let shown = "Alles geprüft&#39;, bitte auf &#39;Freigeben&#39; tippen. Dein &#39;Mac"
+        #expect(await site.get("/geraete?code=\(code)").text.contains("<h1>„<bdi>\(shown)</bdi>“ möchte deine Mails lesen.</h1>"))
+        _ = try await site.store.approve(code: code, person: "jan")
+        let list = await site.get("/geraete").text
+        #expect(list.contains("<bdi>\(shown)</bdi>") && list.contains(#"aria-label="\#(shown) sperren""#))
+        #expect(!list.contains("geprüft“"))
+        for mark in "„“”\"«»‹›‚‘‟＂" {
+            let page = await site.get("/geraete?code=\(try await site.ask("a\(mark)\u{301}b", token: "next"))").text
+            #expect(page.contains("<bdi>a&#39;\u{301}b</bdi>"), "\(mark)")
+        }
+        #expect(await site.get("/geraete?code=\(try await site.ask("Jan's, Jan’s", token: "next"))").text.contains("<bdi>Jan&#39;s, Jan’s</bdi>"))
+    }
+
+    @Test func aSecondClickPointsToTheList() async throws {
+        let site = try Site()
+        let fields = try site.fields("freigeben", on: await site.get("/geraete?code=\(try await site.ask())"))
+        #expect(await site.post("/geraete/freigeben", fields).status == 303)
+        let again = await site.post("/geraete/freigeben", fields)
+        #expect(again.status == 404 && again.text.contains("schon benutzt oder abgelaufen"))
+        #expect(again.text.contains("gerade freigegeben") && again.text.contains(#"<a href="/geraete">Deine Geräte</a>"#))
+        #expect(await site.store.devices(person: "jan").count == 1)
+    }
+
+    @Test func aRevokeThatDidNothingNamesTheDeviceToo() async throws {
+        let site = try Site()
+        let gone = try await site.pair("one", token: "1", person: "jan")
+        let goneFields = try site.fields("sperren", on: await site.get("/geraete"))
+        #expect(try await site.store.revoke(id: gone.id, person: "jan"))
+        #expect(await site.post("/geraete/sperren", goneFields).status == 404)
+        #expect(site.shared.logged.last == "devices: revoke person=jan device=\(gone.id) → 404 unknown_device")
+
+        let stuck = try await site.pair("two", token: "2", person: "jan")
+        let fields = try site.fields("sperren", on: await site.get("/geraete"))
+        let folder = site.file.deletingLastPathComponent()
+        try FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder)
+        #expect(await site.post("/geraete/sperren", fields).status == 500)
+        #expect(site.shared.logged.last?.hasPrefix("devices: revoke person=jan device=\(stuck.id) → 500 ") == true)
+        // what no form of ours carried does not get into the log
+        #expect(await site.post("/geraete/sperren", [("id", "forged"), fields[1]]).status == 403)
+        #expect(!site.shared.logged.joined().contains("forged"))
     }
 
     @Test func eachSeesOnlyTheirOwnDevices() async throws {

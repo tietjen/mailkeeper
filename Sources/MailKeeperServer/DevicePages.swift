@@ -41,10 +41,7 @@ public struct DevicePages: Sendable {
     }
 
     let store: DeviceStore
-    let host: String
-    let userHeader: String
-    let users: [String: String]
-    let gate: ProxyGate
+    let signIn: SignIn
     /// Drawn at the start: a form does not outlive the process.
     let formKey = SymmetricKey(size: .bits256)
     let attempts = CodeAttempts()
@@ -55,13 +52,10 @@ public struct DevicePages: Sendable {
 
     /// `users`: login → person (`mcp.users`). `timeZone`: for the times shown (`mcp.timeZone`).
     public init(store: DeviceStore, web: MCPSettings.Web, users: [String: String], proxySecret: String,
-                timeZone: TimeZone = .current, now: @escaping @Sendable () -> Date = Date.init,
+                timeZone: TimeZone, now: @escaping @Sendable () -> Date = Date.init,
                 log: @escaping @Sendable (String) -> Void) throws {
         self.store = store
-        host = web.host.lowercased()
-        userHeader = web.userHeader
-        self.users = users
-        gate = try ProxyGate(secret: proxySecret)
+        signIn = try SignIn(host: web.host, userHeader: web.userHeader, users: users, proxySecret: proxySecret)
         self.timeZone = timeZone
         self.now = now
         self.log = log
@@ -73,7 +67,7 @@ public struct DevicePages: Sendable {
             response = try await route(request, &entry)
         } catch let refused as Refused {
             reason = " " + refused.reason
-            response = page(refused.status, title: refused.title, body: "<h1>\(Self.escape(refused.title))</h1><p>\(Self.escape(refused.message))</p>"
+            response = page(refused.status, title: refused.title, body: "<h1>\(HTMLText.escape(refused.title))</h1><p>\(HTMLText.escape(refused.message))</p>"
                 + (entry.person == nil ? "" : "<p><a href=\"/geraete\">Deine Geräte</a></p>"))
             if let allow = refused.allow { response.headers.append(("Allow", allow)) }
         } catch {
@@ -90,18 +84,12 @@ public struct DevicePages: Sendable {
     }
 
     private func route(_ request: HTTPRequest, _ entry: inout Entry) async throws -> HTTPResponse {
-        // DNS rebinding and stray traffic
-        guard let name = request.header("host")?.lowercased(), name == host || MCPSettings.hostPort(name)?.host == host else {
-            throw Refused(status: 421, reason: "bad_host", title: "Falscher Host", message: "Diese Adresse wird hier nicht bedient.")
-        }
-        guard gate.authorized(request.header("authorization")) else {
-            throw Refused(status: 401, reason: "proxy_secret", title: "Nicht angemeldet", message: "Die Anmeldung fehlt.")
-        }
-        guard let user = request.header(userHeader), user.range(of: #"^[A-Za-z0-9._-]{1,64}$"#, options: .regularExpression) != nil else {
-            throw Refused(status: 401, reason: "missing_user", title: "Nicht angemeldet", message: "Die Anmeldung fehlt.")
-        }
-        guard let person = users[user] else {
-            throw Refused(status: 403, reason: "unknown_user", title: "Kein Archiv", message: "Für dein Konto gibt es hier kein Mail-Archiv.")
+        let user: String, person: String
+        do {
+            try signIn.checkHost(request)
+            (user, person) = try signIn.person(request)
+        } catch let failure {
+            throw Refused(status: failure.status, reason: failure.reason, title: failure.title, message: failure.message)
         }
         entry.person = person
 
@@ -145,16 +133,16 @@ public struct DevicePages: Sendable {
         case .deny:
             await store.deny(code: value)
         case .revoke:
+            entry.device = value  // the form token has proven it: also named when nothing was revoked
             guard try await store.revoke(id: value, person: person) else {
                 throw Refused(status: 404, reason: "unknown_device", title: "Gerät unbekannt", message: "Dieses Gerät ist nicht (mehr) freigegeben.")
             }
-            entry.device = value
         }
     }
 
     /// The fields of a form this page sent.
     private func fields(of request: HTTPRequest) throws -> [String: String] {
-        guard request.header("origin") == "https://" + host else {
+        guard request.header("origin") == "https://" + signIn.host else {
             throw Refused(status: 403, reason: "origin", title: "Nicht angenommen", message: "Diese Anfrage kam nicht von dieser Seite.")
         }
         let type = request.header("content-type")?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
@@ -186,8 +174,9 @@ public struct DevicePages: Sendable {
             throw error
         }
         guard let found else {
-            throw Refused(status: 404, reason: "unknown_code", title: "Code unbekannt",
-                          message: "Diesen Code gibt es nicht. Ein Code gilt fünf Minuten und nur einmal. Vergleiche ihn mit dem auf deinem Gerät.")
+            throw Refused(status: 404, reason: "unknown_code", title: "Code gilt nicht",
+                          message: "Dieser Code ist falsch, schon benutzt oder abgelaufen (nach fünf Minuten). "
+                              + "Hast du das Gerät gerade freigegeben, steht es bei deinen Geräten.")
         }
         await attempts.wasRight(person, at: time)
         return found
@@ -229,7 +218,7 @@ public struct DevicePages: Sendable {
         } else {
             html += "<p>Diese Geräte dürfen deine Mails lesen.</p><ul>"
             for device in devices {
-                let name = Self.escape(device.name)
+                let name = Self.shown(name: device.name)
                 html += "<li><div><h2><bdi>\(name)</bdi></h2><p>Freigegeben: \(format.string(from: device.created))<br>"
                     + "Zuletzt genutzt: \(device.lastUsed.map(format.string) ?? "noch nie")</p></div>"
                     + button("Sperren", .revoke, "id", device.id, user: user, path: "sperren", label: "\(name) sperren") + "</li>"
@@ -248,8 +237,8 @@ public struct DevicePages: Sendable {
         let name = try await looking(up: person) { await store.pending(code: typed)?.name }
         let code = DeviceStore.shown(DeviceStore.typed(typed))
         return page(200, title: "Gerät freigeben", body: """
-        <h1>„<bdi>\(Self.escape(name))</bdi>“ möchte deine Mails lesen.</h1>\
-        <p>Gib es nur frei, wenn auf dem Gerät vor dir genau dieser Code steht: <strong class="code">\(Self.escape(code))</strong>. </p>\
+        <h1>„<bdi>\(Self.shown(name: name))</bdi>“ möchte deine Mails lesen.</h1>\
+        <p>Gib es nur frei, wenn auf dem Gerät vor dir genau dieser Code steht: <strong class="code">\(HTMLText.escape(code))</strong>. </p>\
         <p>Hat dir jemand diesen Link geschickt, lehne ab.</p><div class="choice">\
         \(button("Freigeben", .approve, "code", code, user: user, path: "freigeben"))\
         \(button("Ablehnen", .deny, "code", code, user: user, path: "ablehnen"))</div>
@@ -258,12 +247,12 @@ public struct DevicePages: Sendable {
 
     /// `label` is HTML already.
     private func button(_ title: String, _ action: Action, _ field: String, _ value: String, user: String, path: String, label: String? = nil) -> String {
-        "<form method=\"post\" action=\"/geraete/\(path)\"><input type=\"hidden\" name=\"\(field)\" value=\"\(Self.escape(value))\">"
+        "<form method=\"post\" action=\"/geraete/\(path)\"><input type=\"hidden\" name=\"\(field)\" value=\"\(HTMLText.escape(value))\">"
             + "<input type=\"hidden\" name=\"token\" value=\"\(formToken(user: user, action: action, value: value))\">"
             + "<button\(label.map { " aria-label=\"\($0)\"" } ?? "")>\(title)</button></form>"
     }
 
-    private func signedIn(_ user: String) -> String { "<footer>Angemeldet als \(Self.escape(user))</footer>" }
+    private func signedIn(_ user: String) -> String { "<footer>Angemeldet als \(HTMLText.escape(user))</footer>" }
 
     static let headers = [
         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
@@ -279,7 +268,7 @@ public struct DevicePages: Sendable {
     private func page(_ status: Int, title: String, body: String) -> HTTPResponse {
         let html = "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">"
             + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            + "<title>\(Self.escape(title))</title><style>\(Self.style)</style></head><body>\(body)</body></html>"
+            + "<title>\(HTMLText.escape(title))</title><style>\(Self.style)</style></head><body>\(body)</body></html>"
         return HTTPResponse(status: status, headers: [("Content-Type", "text/html; charset=utf-8")] + Self.headers, body: Data(html.utf8))
     }
 
@@ -300,10 +289,12 @@ public struct DevicePages: Sendable {
     footer{color:var(--muted);font-size:.85em;margin-top:32px}
     """
 
-    /// Text for HTML: element content and double-quoted attributes.
-    static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
+    /// The name in the page's own „…“: marks of its own would let it end the sentence and go on in
+    /// the page's voice. They become plain apostrophes; the typographic one („Jan’s“) stays.
+    private static func shown(name: String) -> String {
+        var out = String.UnicodeScalarView()
+        for c in name.unicodeScalars { out.append(c.properties.isQuotationMark && c != "’" ? "'" : c) }
+        return HTMLText.escape(String(out))
     }
 }
 
