@@ -49,12 +49,12 @@ struct ServerArchiveSection: View {
                 Text("MailKeeper legt eine Kopie deines Archivs vom Server auf diesen Mac und hält sie aktuell. Dein bisheriges Archiv bleibt, wie es ist.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if archive.connecting != nil { waiting }
+                if archive.connecting != nil { waiting } else if archive.isLeaving { ProgressView().controlSize(.small) }  // the copy is being deleted
                 Button("Verbinden") {
                     error = nil
                     archive.connect(address)
                 }
-                .disabled(archive.connecting != nil || address.isEmpty)
+                .disabled(archive.connecting != nil || archive.isLeaving || address.isEmpty)
             }
         }
     }
@@ -99,19 +99,19 @@ struct ServerArchiveSection: View {
                     error = nil
                     archive.connectAgain()
                 }
-                .disabled(archive.connecting != nil)
+                .disabled(archive.connecting != nil || archive.isLeaving)
             }
         }
         HStack {
-            if archive.isWorking { ProgressView().controlSize(.small) } else if let checked = archive.checked {
+            if archive.isWorking || archive.isLeaving { ProgressView().controlSize(.small) } else if let checked = archive.checked {
                 Text(checked).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Button("Kopie prüfen") { archive.verify() }
-                .disabled(archive.isWorking || archive.isRevoked)
+                .disabled(archive.isWorking || archive.isRevoked || archive.isLeaving)
                 .help("Liest jede Mail auf diesem Mac noch einmal und lädt beschädigte neu vom Server")
             Button("Kopie neu aufbauen") { archive.rebuild() }
-                .disabled(archive.isWorking || archive.isRevoked)
+                .disabled(archive.isWorking || archive.isRevoked || archive.isLeaving)
                 .help("Baut Listen und Suche neu auf. Die Mails selbst bleiben und werden nicht noch einmal geladen.")
             Button("Trennen …") { isAsking = true }.disabled(archive.isLeaving)
         }
@@ -134,14 +134,9 @@ struct ServerArchiveSection: View {
         }
     }
 
-    /// What goes, by name and number.
     private var deletion: String {
-        let folder = archive.app?.archiveRoot?.lastPathComponent ?? "", stats = archive.app?.stats
-        let mails = (stats?.messages ?? 0) + (stats?.trashed ?? 0)
-        var text = String(localized: "Gelöscht wird der Ordner „\(DisplayText.safe(folder))“ mit \(mails.formatted()) Mails auf diesem Mac. Auf dem Server bleibt alles, wie es ist.")
-        if archive.state.onlyHere == 1 { text += " " + String(localized: "1 Mail gibt es nur noch hier. Sie ist danach weg.") }
-        if archive.state.onlyHere > 1 { text += " " + String(localized: "\(archive.state.onlyHere.formatted()) Mails gibt es nur noch hier. Sie sind danach weg.") }
-        return text
+        let stats = archive.app?.stats
+        return ServerArchiveModel.deletionText(folder: archive.app?.archiveRoot?.lastPathComponent ?? "", mails: (stats?.messages ?? 0) + (stats?.trashed ?? 0), state: archive.state)
     }
 
     private func leave(_ how: ServerArchiveModel.Leaving, evenIfUnreachable: Bool = false) {
@@ -183,7 +178,10 @@ struct ServerArchiveBars: View {
     private func bar(_ symbol: String, _ text: String, @ViewBuilder trailing: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol).foregroundStyle(.orange)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            // Not fixedSize(vertical:): the column is also measured at almost no width, where the text
+            // would insist on 2,000 pt and push the window's content out at the top. Six lines are more
+            // than it takes at the smallest width.
+            Text(text).font(.callout).lineLimit(6)
             Spacer()
             trailing()
         }

@@ -4486,6 +4486,16 @@
         }
       }
     },
+    "Der Abgleich ist noch nicht fertig: Manche Mails gibt es vielleicht nur noch hier. Sie sind danach weg.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The comparison with the server is not finished yet: some mails may exist only here. They will be gone afterwards."
+          }
+        }
+      }
+    },
     "Der Abmeldelink führt in deine eigene Domain %@ – das tut kein Newsletter.": {
       "localizations": {
         "en": {
@@ -5404,6 +5414,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The search leaves nothing here. Every term has to match."
+          }
+        }
+      }
+    },
+    "Die Verbindung ist getrennt. Der Zugang ließ sich aber nicht aus dem Schlüsselbund löschen: „%@“. Du kannst ihn in der Schlüsselbundverwaltung selbst löschen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection is closed. But the access could not be deleted from the keychain: “%@”. You can delete it yourself in Keychain Access."
           }
         }
       }
@@ -6733,6 +6753,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This deletes the folder “%@” with %@ mails on this Mac. Everything on the server stays as it is."
+          }
+        }
+      }
+    },
+    "Gelöscht wird der Ordner „%@“ mit allen Mails darin. Auf dem Server bleibt alles, wie es ist.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deletes the folder “%@” with all mails in it. Everything on the server stays as it is."
           }
         }
       }

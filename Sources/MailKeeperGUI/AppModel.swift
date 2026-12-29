@@ -636,10 +636,11 @@ final class AppModel {
         }
         for archive in knownArchives where archive.path != root.path {  // `switchTo` says what is wrong with one
             switchTo(archive)
-            if reader != nil, archiveRoot != root { return }
+            if reader != nil || preparingArchive, archiveRoot != root { return }  // one from an older version is being prepared
         }
         guard forget else { open(root, create: false); return }
         reader = nil
+        preparingArchive = false
         archiveRoot = nil
         openError = nil
         defaults.removeObject(forKey: Self.bookmarkKey)

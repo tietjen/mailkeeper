@@ -19,6 +19,9 @@ final class ServerArchiveModel {
         var isIncomplete = true
         /// Mails kept from journals that were set aside: the server has none of them.
         var onlyHere = 0
+        /// A journal was set aside and the server's is not complete yet: some mails may be only here,
+        /// how many is not known. (Optional: an earlier build did not write it.)
+        var mayHoldMore: Bool?
         /// The server's archive was older than the copy, with that many mails only here — until the
         /// person has closed the notice.
         var notice: Int?
@@ -72,7 +75,9 @@ final class ServerArchiveModel {
     private let credentials: CredentialStore
     private let defaults: UserDefaults
     private let pace: Pace
-    private let deviceName: String
+    private let givenName: String?
+    /// Only asked for when connecting: the system may take its time over it.
+    @ObservationIgnored private lazy var deviceName = Self.shortened(givenName ?? Host.current().localizedName ?? "")
 
     private var root: URL?
     /// The one task that talks to the server for this copy: never two passes at once.
@@ -82,6 +87,10 @@ final class ServerArchiveModel {
     /// As of the last pass that got through.
     private var manifest: ArchiveManifest?
     private var lastRun = ContinuousClock.now
+    /// Whether a pass has seen since the start what the copy holds.
+    private var isLookedAt = false
+    /// A refused „Abrufen“ is shown that long, although the passes after it get through.
+    private var troubleUntil: ContinuousClock.Instant?
     /// Which pass may show progress: a step can arrive after its end.
     private var pass = 0
 
@@ -91,7 +100,7 @@ final class ServerArchiveModel {
         self.defaults = defaults
         self.folder = folder
         self.pace = pace
-        self.deviceName = Self.shortened(deviceName ?? Host.current().localizedName ?? "")
+        givenName = deviceName
         if isAvailable { Task.detached { Self.sweep(folder) } }
     }
 
@@ -101,18 +110,10 @@ final class ServerArchiveModel {
         return name.isEmpty ? "Mac" : String(name.prefix(60))
     }
 
-    /// Beside a given archive, so that a test never comes near the real folder.
-    nonisolated static func folder(environment: [String: String], isAvailable: Bool) -> URL {
-        if isAvailable, let given = environment["MAILKEEPER_ARCHIVE"], !given.isEmpty {
-            return URL(fileURLWithPath: (given as NSString).expandingTildeInPath).deletingLastPathComponent().appending(path: "ServerArchives")
-        }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "MailKeeper/ServerArchives")
-    }
-
     // MARK: What is shown
 
     var isConnected: Bool { isAvailable && marker != nil }
-    var canFetch: Bool { isConnected && !isRevoked && !isFetching }
+    var canFetch: Bool { isConnected && !isRevoked && !isFetching && !isLeaving }
 
     var line: String {
         if isRevoked { return String(localized: "Dieses Gerät ist auf dem Server nicht freigegeben") }
@@ -128,6 +129,19 @@ final class ServerArchiveModel {
         }
     }
 
+    /// What „Kopie löschen“ takes away, by name and number.
+    nonisolated static func deletionText(folder: String, mails: Int, state: Remembered) -> String {
+        let folder = DisplayText.safe(folder), mayHoldMore = state.mayHoldMore == true
+        // The list is being built anew then: its number would be wrong.
+        var text = mayHoldMore
+            ? String(localized: "Gelöscht wird der Ordner „\(folder)“ mit allen Mails darin. Auf dem Server bleibt alles, wie es ist.")
+            : String(localized: "Gelöscht wird der Ordner „\(folder)“ mit \(mails.formatted()) Mails auf diesem Mac. Auf dem Server bleibt alles, wie es ist.")
+        if mayHoldMore { text += " " + String(localized: "Der Abgleich ist noch nicht fertig: Manche Mails gibt es vielleicht nur noch hier. Sie sind danach weg.") }
+        if state.onlyHere == 1 { text += " " + String(localized: "1 Mail gibt es nur noch hier. Sie ist danach weg.") }
+        if state.onlyHere > 1 { text += " " + String(localized: "\(state.onlyHere.formatted()) Mails gibt es nur noch hier. Sie sind danach weg.") }
+        return text
+    }
+
     func closeNotice() { remember { $0.notice = nil } }
 
     // MARK: The open archive
@@ -140,14 +154,12 @@ final class ServerArchiveModel {
         self.root = marker == nil ? nil : root
         self.marker = marker
         state = self.root.flatMap(remembered) ?? Remembered()
-        (progress, manifest, trouble, checked) = (nil, nil, nil, nil)
+        (progress, manifest, trouble, troubleUntil, checked) = (nil, nil, nil, nil, nil)
+        isLookedAt = false
         (isUnreachable, isRevoked, isFetching, isWorking) = (false, false, false, false)
         wanted = []
         follow()
     }
-
-    /// The same folder can come as /private/var/… (from a bookmark) and as /var/….
-    nonisolated static func place(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
 
     private static let rememberedKey = "serverArchives"
 
@@ -176,10 +188,8 @@ final class ServerArchiveModel {
 
     nonisolated static func secretKey(_ address: URL) -> String { "device:\(address.host() ?? ""):\(port(address))" }
 
-    nonisolated private static func port(_ address: URL) -> Int { address.port ?? (address.scheme == "https" ? 443 : 80) }
-
     private func follow() {
-        guard isConnected, loop == nil, let root, let marker else { return }
+        guard isConnected, !isLeaving, loop == nil, let root, let marker else { return }
         let client: ArchiveClient
         do {
             guard let address = URL(string: marker.server), let token = try credentials.secret(key: Self.secretKey(address)),
@@ -217,14 +227,14 @@ final class ServerArchiveModel {
 
     /// „Kopie prüfen“: reads every mail, and loads the damaged ones again.
     func verify() {
-        guard loop != nil, !isWorking else { return }
+        guard loop != nil, !isWorking, !isLeaving else { return }
         (isWorking, checked) = (true, nil)
         want(.verify)
     }
 
     /// „Kopie neu aufbauen“: the index anew from the journal that is here.
     func rebuild() {
-        guard loop != nil, !isWorking else { return }
+        guard loop != nil, !isWorking, !isLeaving else { return }
         (isWorking, checked) = (true, nil)
         want(.rebuild)
     }
@@ -237,10 +247,10 @@ final class ServerArchiveModel {
 
     private func keepInStep(_ client: ArchiveClient, _ marker: CopyMarker, _ root: URL) async {
         while !Task.isCancelled {
-            if wanted.remove(.fetch) != nil { await letTheServerFetch(client) }
-            let ran = await takePass(client, marker, root)
+            let fetches = wanted.remove(.fetch) != nil
+            let ran = await takePass(client, marker, root)  // what is there already comes at once
+            if fetches, !isUnreachable, !isRevoked { await letTheServerFetch(client, marker, root) }
             if !wanted.contains(.fetch) { isFetching = false }
-            if wanted.isDisjoint(with: [.verify, .rebuild]) { isWorking = false }
             // A device that is not approved does not become so by asking. Now and then all the same:
             // the server may have been given back its list from a backup.
             if !ran || wanted.isEmpty { await rest(isRevoked ? .seconds(3600) : ran ? pace.pass : min(pace.pass, .seconds(5))) }
@@ -255,33 +265,54 @@ final class ServerArchiveModel {
     }
 
     /// The server only notes the wish, and waits up to a minute after its last round before it
-    /// begins. So this ends when a fetch was seen and is over, not when none is running yet.
-    private func letTheServerFetch(_ client: ArchiveClient) async {
+    /// begins. So this ends when a fetch was seen and is over, not when none is running yet. A pass
+    /// at every look: it costs one small answer if nothing is new, and what is new comes right away.
+    private func letTheServerFetch(_ client: ArchiveClient, _ marker: CopyMarker, _ root: URL) async {
         do {
             let before = try await client.manifest().accounts
             try await client.fetchNow()
+            if troubleUntil != nil { (trouble, troubleUntil) = (nil, nil) }
             let end = ContinuousClock.now + pace.fetchAtMost
             var hasBegun = false
             while ContinuousClock.now < end {
                 try await Task.sleep(for: pace.fetch)
-                let accounts = try await client.manifest().accounts
-                remember { $0.accounts = accounts }
+                guard await takePass(client, marker, root) else { continue }
+                if isUnreachable || isRevoked || trouble != nil { return }
+                let accounts = state.accounts
                 if accounts.contains(where: \.running) { hasBegun = true } else if hasBegun || accounts.isEmpty || accounts != before { return }
             }
-        } catch { note(error) }
+        } catch {
+            note(error)
+            if trouble != nil { troubleUntil = .now + .seconds(60) }
+        }
     }
 
     private struct Pass: Sendable {
         var result: Result<ArchiveSync.Outcome, any Error>
         var damaged: Int?
-        /// Mails wait, or are missing.
-        var isIncomplete = false
+        var holes: Holes?
+    }
+
+    /// What a copy lacks.
+    private struct Holes: Sendable {
+        /// Mails wait, or are missing, or the journal is not here completely.
+        var isIncomplete: Bool
+        /// A journal was set aside, and no pass got through since then. What the copy had until then is
+        /// on this disk, but maybe neither in its list nor in a queue.
+        var hasAside: Bool
+
+        init(of writer: ArchiveWriter) async throws {
+            let counts = try await writer.copyCounts()
+            hasAside = try await !writer.journalsSetAside().isEmpty
+            isIncomplete = hasAside || counts.waiting + counts.missing > 0
+        }
     }
 
     /// False: MailKeeper is busy with something else, and the archive with it.
     private func takePass(_ client: ArchiveClient, _ marker: CopyMarker, _ root: URL) async -> Bool {
         let verifies = wanted.contains(.verify)
         var rebuilds = wanted.contains(.rebuild)
+        defer { if wanted.isDisjoint(with: [.verify, .rebuild]) { isWorking = false } }
         do {
             // A look costs one small answer, a pass stops the background indexing.
             let now = try await client.manifest()
@@ -291,10 +322,11 @@ final class ServerArchiveModel {
                 return true
             }
         } catch {
-            // A check needs no server. Rebuilding does: without it the copy would show less than before.
+            // A check needs no server, nor does the first look: the app may have ended while the copy was
+            // being emptied. Rebuilding does: without it the copy could show less than before.
             rebuilds = false
             wanted.remove(.rebuild)
-            if !verifies || error is CancellationError {
+            if (!verifies && isLookedAt) || error is CancellationError {
                 note(error)
                 return true
             }
@@ -315,19 +347,22 @@ final class ServerArchiveModel {
                     try await writer.reloadCopied(shas)
                     damaged = shas.count
                 }
-                if rebuilds { try await writer.resetCopy(settingJournalAsideAs: nil) }
                 let sync = ArchiveSync(client: client, writer: writer, marker: marker) { Self.freeSpace(root) }
+                if rebuilds { try await sync.readAnew() }
                 var pass: Pass
                 do { pass = Pass(result: .success(try await sync.run(progress: show)), damaged: damaged) } catch { pass = Pass(result: .failure(error), damaged: damaged) }
-                if let counts = try? await writer.copyCounts() { pass.isIncomplete = counts.waiting + counts.missing > 0 }
+                pass.holes = try? await Holes(of: writer)
                 return pass
             }
         } catch { done = Pass(result: .failure(error)) }
         guard let done else { return false }  // the wishes stay
         pass += 1
         progress = nil
-        wanted.subtract([.verify, .rebuild])
+        // Only these: another may have been wished for meanwhile.
+        if verifies { wanted.remove(.verify) }
+        if rebuilds { wanted.remove(.rebuild) }
         lastRun = .now
+        if done.holes != nil { isLookedAt = true }
         if let damaged = done.damaged, !Task.isCancelled { checked = Self.checkedText(damaged) }
         switch done.result {
         case .success(let outcome):
@@ -337,6 +372,7 @@ final class ServerArchiveModel {
                 $0.accounts = outcome.manifest.accounts
                 $0.lastPass = Date()
                 $0.isIncomplete = outcome.missing > 0
+                $0.mayHoldMore = nil
                 if outcome.setAside != nil {
                     $0.onlyHere += outcome.onlyHere
                     $0.notice = ($0.notice ?? 0) + outcome.onlyHere
@@ -345,7 +381,11 @@ final class ServerArchiveModel {
             noteReached()
             if isNews { app.refresh() }
         case .failure(let error):
-            remember { $0.isIncomplete = $0.isIncomplete || done.isIncomplete }
+            remember { state in
+                guard let holes = done.holes else { return }
+                state.isIncomplete = state.isIncomplete || holes.isIncomplete
+                state.mayHoldMore = holes.hasAside ? true : nil
+            }
             manifest = nil
             note(error)
             if !(error is CancellationError) { app.refresh() }  // what arrived until then
@@ -363,7 +403,11 @@ final class ServerArchiveModel {
         manifest.map { $0.person == other.person && $0.files == other.files && $0.roles == other.roles && $0.messages == other.messages } ?? false
     }
 
-    private func noteReached() { (isUnreachable, isRevoked, trouble) = (false, false, nil) }
+    private func noteReached() {
+        (isUnreachable, isRevoked) = (false, false)
+        if let troubleUntil, ContinuousClock.now < troubleUntil { return }
+        (trouble, troubleUntil) = (nil, nil)
+    }
 
     /// Only a 401 means revoked. A server in trouble, or none at all, says nothing about the device.
     private func note(_ error: any Error) {
@@ -373,6 +417,7 @@ final class ServerArchiveModel {
         case AdminClient.Failure.refused(status: 401, _, _): (isRevoked, isUnreachable, trouble) = (true, false, nil)
         default: (isUnreachable, trouble) = (false, Self.explain(error).description)
         }
+        troubleUntil = nil
     }
 
     nonisolated static func explain(_ error: any Error) -> Problem {
@@ -493,8 +538,10 @@ final class ServerArchiveModel {
         url.scheme?.lowercased() == "https" && url.host()?.isEmpty == false && url.user() == nil && url.password() == nil
     }
 
+    nonisolated private static func secretLabel(_ address: URL) -> String { "MailKeeper – Server-Archiv \(address.host() ?? "")" }
+
     private func saveToken(_ token: String, for base: URL) throws {
-        try credentials.saveSecret(token, key: Self.secretKey(base), label: "MailKeeper – Server-Archiv \(base.host() ?? "")", description: "MailKeeper")
+        try credentials.saveSecret(token, key: Self.secretKey(base), label: Self.secretLabel(base), description: "MailKeeper")
     }
 
     private func makeCopy(of base: URL, person: String, token: String) async throws {
@@ -507,32 +554,12 @@ final class ServerArchiveModel {
         known.device = deviceName
         keep(known, for: url)
         try saveToken(token, for: base)
+        let before = app.archiveRoot
         guard app.open(url, create: false) else {
+            let problem = Problem(app.openError ?? "")
             try? credentials.deleteSecret(key: Self.secretKey(base))
-            throw Problem(app.openError ?? "")
-        }
-    }
-
-    /// `jan@access.example.ziti_8729`, whatever a server may call a person.
-    nonisolated static func folderName(person: String, server: URL) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._")
-        func safe(_ text: String) -> String {
-            // No name begins with a dot, or it would be hidden, or lead out of the folder.
-            let parts = text.map { allowed.contains($0) ? $0 : "_" }, dots = parts.prefix { $0 == "." }.count
-            return String(repeating: "_", count: dots) + String(parts.dropFirst(dots))
-        }
-        let host = (server.host() ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        return "\(safe(person))@\(safe(host))_\(port(server))"
-    }
-
-    /// A new folder, or the copy of the same archive that is there already. Anything else stays as it is.
-    nonisolated private static func prepare(_ url: URL, marker: CopyMarker) throws {
-        do {
-            if let layout = try? ArchiveLayout.openExisting(at: url), let old = try layout.copyMarker(),
-               old.server == marker.server, old.person == marker.person { return }
-            _ = try ArchiveLayout.createCopy(at: url, marker: marker)
-        } catch where FileManager.default.fileExists(atPath: url.path) {
-            throw Problem(String(localized: "Unter „\(DisplayPath.tilde(url.path))“ liegt schon etwas anderes. Benenne den Ordner um und verbinde dich dann noch einmal."))
+            if let before { app.open(before, create: false) }
+            throw problem
         }
     }
 
@@ -549,114 +576,50 @@ final class ServerArchiveModel {
             throw Problem(String(localized: "MailKeeper ist gerade beschäftigt (Abruf, Import oder eine Aktion) – bitte gleich noch einmal."))
         }
         switch how {
-        case .keep: guard canKeep else { throw Problem(String(localized: "Behalten lässt sich die Kopie erst, wenn sie vollständig ist.")) }
+        case .keep: guard canKeep else { throw notWhole }
         case .delete: guard Self.mayDelete(root, in: folder) else {
             throw Problem(String(localized: "Diese Kopie liegt nicht im Ordner für Server-Archive. MailKeeper löscht sie deshalb nicht."))
         }
         }
-        isLeaving = true
-        defer { isLeaving = false }
+        isLeaving = true  // nothing starts on the copy from here on
+        defer {
+            isLeaving = false
+            follow()  // if a copy is open: this one, because it did not work out, or the one used before
+        }
         connecting?.cancel()
         await connecting?.value
         await stop()
-        do {
-            if let token = try credentials.secret(key: Self.secretKey(address)), let client = ArchiveClient(address: address, token: token) {
-                defer { client.close() }
-                do { try await client.revokeSelf() } catch where !evenIfUnreachable {
-                    follow()
-                    return state.device ?? deviceName
-                } catch {}
+        let isBusy = Problem(String(localized: "MailKeeper ist gerade beschäftigt (Abruf, Import oder eine Aktion) – bitte gleich noch einmal."))
+        if how == .keep {
+            // The copy itself says it, not what was noted at the end of the last pass.
+            guard let holes = try await app.withCopyWriter(root, { try await Holes(of: $0) }) else { throw isBusy }
+            guard !holes.isIncomplete else {
+                remember { ($0.isIncomplete, $0.mayHoldMore) = (true, holes.hasAside ? true : nil) }
+                throw notWhole
             }
-            if how == .keep {
-                guard try await app.withCopyWriter(root, { try $0.layout.detachCopy() }) != nil else {
-                    throw Problem(String(localized: "MailKeeper ist gerade beschäftigt (Abruf, Import oder eine Aktion) – bitte gleich noch einmal."))
-                }
-            }
-        } catch {
-            follow()
-            throw error
         }
-        try? credentials.deleteSecret(key: Self.secretKey(address))  // it opens nothing any more
+        if let token = try credentials.secret(key: Self.secretKey(address)), let client = ArchiveClient(address: address, token: token) {
+            defer { client.close() }
+            do { try await client.revokeSelf() } catch where !evenIfUnreachable {
+                return state.device ?? deviceName
+            } catch {}
+        }
+        if how == .keep {
+            guard try await app.withCopyWriter(root, { try $0.layout.detachCopy() }) != nil else { throw isBusy }
+        }
+        let tokenStays: Bool
+        do {
+            try credentials.deleteSecret(key: Self.secretKey(address))
+            tokenStays = false
+        } catch { tokenStays = true }
         keep(nil, for: root)
         await app.leaveCopy(forget: how == .delete)
         if how == .delete { try await Self.delete(root, in: folder) }
+        if tokenStays {
+            throw Problem(String(localized: "Die Verbindung ist getrennt. Der Zugang ließ sich aber nicht aus dem Schlüsselbund löschen: „\(Self.secretLabel(address))“. Du kannst ihn in der Schlüsselbundverwaltung selbst löschen."))
+        }
         return nil
     }
 
-    /// A copy directly in the folder for copies, not a link to somewhere else.
-    nonisolated static func mayDelete(_ root: URL, in folder: URL) -> Bool {
-        let root = root.standardizedFileURL
-        guard place(root.deletingLastPathComponent()) == place(folder),
-              let kind = try? FileManager.default.attributesOfItem(atPath: root.path)[.type] as? FileAttributeType, kind == .typeDirectory,
-              let layout = try? ArchiveLayout.openExisting(at: root) else { return false }
-        return (try? layout.copyMarker()) != nil
-    }
-
-    /// Out of the way first: half a copy must not be found under the name of a whole one.
-    nonisolated private static func delete(_ root: URL, in folder: URL) async throws {
-        guard mayDelete(root, in: folder) else { return }
-        try await Task.detached {
-            let gone = folder.appending(path: deletedPrefix + UUID().uuidString)
-            try FileManager.default.moveItem(at: root, to: gone)
-            try FileManager.default.removeItem(at: gone)
-        }.value
-    }
-
-    nonisolated private static let deletedPrefix = ".deleted-"
-
-    /// What a deletion left behind that the app did not live to finish: mails the person believes gone.
-    nonisolated static func sweep(_ folder: URL) {
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(deletedPrefix) {
-            try? FileManager.default.removeItem(at: folder.appending(path: name))
-        }
-    }
-}
-
-/// The status line of a copy: never an old state as if it were the current one.
-struct CopyStanding {
-    static func line(accounts: [ArchiveManifest.Account], lastPass: Date?, progress: ArchiveSync.Progress?, unreachable: Bool, now: Date,
-                     calendar: Calendar = .current, locale: Locale = .current) -> String {
-        if let progress {
-            let number = IntegerFormatStyle<Int>.number.locale(locale)
-            return String(localized: "Lädt \(progress.loaded.formatted(number)) von \(progress.total.formatted(number)) Mails")
-        }
-        let stand = stand(accounts, lastPass).map { text($0, now: now, calendar: calendar, locale: locale) }
-        if unreachable { return stand.map { String(localized: "Server nicht erreichbar, Stand \($0)") } ?? String(localized: "Server nicht erreichbar") }
-        guard lastPass != nil else { return String(localized: "Noch kein Abgleich mit dem Server") }
-        guard let stand else { return String(localized: "Noch kein Abruf auf dem Server") }
-        var parts = [String(localized: "Stand \(stand)")]
-        let failing = accounts.filter(\.failing).count, never = accounts.filter { !$0.failing && $0.lastSuccess == nil }.count
-        if failing == 1 { parts.append(String(localized: "1 Konto wird nicht abgerufen")) }
-        if failing > 1 { parts.append(String(localized: "\(failing) Konten werden nicht abgerufen")) }
-        if never == 1 { parts.append(String(localized: "1 Konto noch nie abgerufen")) }
-        if never > 1 { parts.append(String(localized: "\(never) Konten noch nie abgerufen")) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// The older of the last pass and the oldest fetch among the accounts that work.
-    private static func stand(_ accounts: [ArchiveManifest.Account], _ lastPass: Date?) -> Date? {
-        guard let lastPass else { return nil }
-        let working = accounts.filter { !$0.failing }.compactMap(\.lastSuccess).min()
-        return (working ?? accounts.compactMap(\.lastSuccess).min()).map { min($0, lastPass) }
-    }
-
-    private static func text(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
-        var style = Date.FormatStyle(date: calendar.isDate(date, inSameDayAs: now) ? .omitted : .numeric, time: .shortened, locale: locale, calendar: calendar)
-        style.timeZone = calendar.timeZone
-        return date.formatted(style)
-    }
-}
-
-/// Lets one through, then none until the pause is over.
-struct Throttle: Sendable {
-    let pause: Duration
-    private var next: ContinuousClock.Instant?
-
-    init(every pause: Duration) { self.pause = pause }
-
-    mutating func lets(_ now: ContinuousClock.Instant) -> Bool {
-        if let next, now < next { return false }
-        next = now + pause
-        return true
-    }
+    private var notWhole: Problem { Problem(String(localized: "Behalten lässt sich die Kopie erst, wenn sie vollständig ist.")) }
 }

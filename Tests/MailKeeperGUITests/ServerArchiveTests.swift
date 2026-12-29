@@ -1,8 +1,10 @@
+import AppKit
 import Foundation
 @testable import MailKeeperGUI
 import MailKeeperHTTP
 @testable import MailKeeperKit
 @testable import MailKeeperServer
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -320,6 +322,281 @@ struct ServerArchiveTests {
         await app.serverArchive.stop()
     }
 
+    // MARK: What must not go wrong
+
+    /// The server's archive is older, and it fails before its journal is here: the copy is empty, and
+    /// what it had may be only on this disk.
+    @Test func anEmptiedCopyIsNotAWholeOne() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        try server.backUp()
+        try await server.add("weg@example.org", "Weg", uid: 9)
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 4 && app.serverArchive.canKeep }
+        let failing = AdminAPI.refusal(AdminError(503, "unavailable", "not now"))
+        server.intercept { $0.path.hasPrefix("/v1/journal/") ? failing : nil }
+        try server.restore()
+        try await until("emptied") { app.serverArchive.trouble != nil && app.stats?.messages == 0 }
+        #expect(app.serverArchive.state.isIncomplete && !app.serverArchive.canKeep)
+        #expect(app.serverArchive.state.mayHoldMore == true)
+        await #expect(throws: ServerArchiveModel.Problem.self) { _ = try await app.serverArchive.disconnect(.keep, evenIfUnreachable: true) }
+        #expect(app.serverArchive.isConnected && app.isServerCopy)
+        await app.serverArchive.stop()
+
+        let next = world.app()
+        #expect(!next.serverArchive.canKeep && next.serverArchive.state.mayHoldMore == true)
+        server.intercept(nil)
+        // complete again: it can be kept, however long the old journal has been set aside
+        try await until("whole again") { next.serverArchive.state.notice == 1 }
+        #expect(next.serverArchive.canKeep && next.serverArchive.state.mayHoldMore != true && next.stats?.messages == 3)
+        #expect(try await next.serverArchive.disconnect(.keep) == nil)
+        #expect(!next.isServerCopy)
+    }
+
+    /// The app ended in the middle of it, before it could note anything.
+    @Test func anEmptiedCopyIsNoticedAtTheNextStart() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 3 && app.serverArchive.canKeep }
+        await app.serverArchive.stop()
+        let copy = try #require(app.archiveRoot)
+        try await ArchiveWriter(layout: ArchiveLayout.openExisting(at: copy)).resetCopy(settingJournalAsideAs: "journal-20261229T120000Z")
+        server.answer(503)
+        // at once: the first pass has seen nothing yet
+        let next = world.app()
+        await #expect(throws: ServerArchiveModel.Problem.self) { _ = try await next.serverArchive.disconnect(.keep, evenIfUnreachable: true) }
+        #expect(next.isServerCopy)
+        await next.serverArchive.stop()
+        let later = world.app()
+        try await until("noticed") { !later.serverArchive.canKeep && later.serverArchive.state.mayHoldMore == true }
+        await later.serverArchive.stop()
+    }
+
+    @Test func deletingSaysWhatMayBeOnlyHere() {
+        var state = ServerArchiveModel.Remembered()
+        func text() -> String { ServerArchiveModel.deletionText(folder: "x", mails: 0, state: state) }
+        #expect(text() == "Gelöscht wird der Ordner „x“ mit 0 Mails auf diesem Mac. Auf dem Server bleibt alles, wie es ist.")
+        state.onlyHere = 2
+        #expect(text().hasSuffix(" 2 Mails gibt es nur noch hier. Sie sind danach weg."))
+        state.mayHoldMore = true
+        // the list is empty now, so its number would be wrong
+        #expect(text().hasPrefix("Gelöscht wird der Ordner „x“ mit allen Mails darin.") && !text().contains("0 Mails"))
+        #expect(text().contains("Manche Mails gibt es vielleicht nur noch hier"))
+    }
+
+    /// What an earlier build wrote down is still understood.
+    @Test func whatIsRememberedStaysReadable() throws {
+        let old = Data(#"{"accounts":[],"isIncomplete":false,"onlyHere":2,"notice":1}"#.utf8)
+        #expect(try JSONDecoder().decode(ServerArchiveModel.Remembered.self, from: old).onlyHere == 2)
+    }
+
+    /// The archive used before is opened, and prepared for this version, not skipped.
+    @Test func leavingGoesBackToAnArchiveThatNeedsMigration() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        let before = try #require(app.archiveRoot)
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.serverArchive.canKeep }
+        let db = try Database(path: ArchiveLayout.openExisting(at: before).indexURL.path)
+        try db.execute("DROP TABLE placements; PRAGMA user_version = \(Schema.currentVersion - 1)")
+        #expect(try await app.serverArchive.disconnect(.delete) == nil)
+        #expect(app.archiveRoot.map(ServerArchiveModel.place) == ServerArchiveModel.place(before))
+        try await until("prepared") { !app.preparingArchive && app.stats != nil }
+        #expect(app.openError == nil && !app.isServerCopy)
+    }
+
+    @Test func nothingStartsWhileLeaving() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(pace: World.slow)
+        let archive = app.serverArchive
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { archive.canKeep }
+
+        // refused: it stays connected, and goes on
+        server.answer(503)
+        #expect(try await archive.disconnect(.delete) == "Mac von Jan")
+        server.answer(nil)
+        try await server.add("neu@example.org", "Neu", uid: 9)
+        app.syncAll()
+        try await until("goes on") { app.stats?.messages == 4 }
+
+        let isGoing = Mutex(false), asked = Mutex<[String]>([])
+        server.intercept { request in
+            if request.method == "DELETE" {
+                isGoing.withLock { $0 = true }
+                try? await Task.sleep(for: .milliseconds(500))
+            } else if isGoing.withLock({ $0 }) { asked.withLock { $0.append(request.path) } }
+            return nil
+        }
+        let leaving = Task { try await archive.disconnect(.delete) }
+        try await until("leaving") { isGoing.withLock { $0 } }
+        #expect(!archive.canFetch)
+        app.syncAll()
+        archive.verify()
+        archive.rebuild()
+        #expect(!archive.isFetching && !archive.isWorking)
+        #expect(try await leaving.value == nil)
+        #expect(asked.withLock { $0 } == [])
+        #expect(!app.isServerCopy)
+    }
+
+    /// „Abrufen“: what is on the server already does not wait for the server's own round.
+    @Test func fetchingTakesWhatIsThereAtOnce() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app(pace: World.slow)
+        try server.report(lastSuccess: Date(timeIntervalSince1970: 1_790_000_000))
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.stats?.messages == 3 && app.serverArchive.canKeep }
+        try await server.add("neu@example.org", "Neu", uid: 9)
+        app.syncAll()
+        let start = ContinuousClock.now
+        try await until("news") { app.stats?.messages == 4 }
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(app.serverArchive.isFetching)  // the server has not begun yet
+        // and what comes while it fetches follows
+        try await server.add("neuer@example.org", "Neuer", uid: 10)
+        try server.report(lastSuccess: Date(timeIntervalSince1970: 1_790_000_000), running: true)
+        try await until("more") { app.stats?.messages == 5 }
+        try await server.add("neuester@example.org", "Neuester", uid: 11)
+        try server.report(lastSuccess: Date(timeIntervalSince1970: 1_790_000_900))
+        try await until("done") { !app.serverArchive.isFetching }
+        #expect(app.stats?.messages == 6)
+        #expect(app.serverArchive.state.accounts.first?.lastSuccess == Date(timeIntervalSince1970: 1_790_000_900))
+        await app.serverArchive.stop()
+    }
+
+    @Test func aRefusedFetchIsSaid() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.serverArchive.canKeep }
+        let refusal = AdminAPI.refusal(AdminError(500, "internal", "no"))
+        server.intercept { $0.path == "/v1/fetch" ? refusal : nil }
+        app.syncAll()
+        try await until("refused") { !app.serverArchive.isFetching }
+        let last = app.serverArchive.state.lastPass
+        try await until("passes later") { app.serverArchive.state.lastPass.map { $0 > last! + 0.2 } ?? false }
+        #expect(app.serverArchive.trouble == "Der Server hat gerade ein Problem. MailKeeper versucht es weiter.")
+        server.intercept(nil)
+        app.syncAll()
+        try await until("through") { app.serverArchive.trouble == nil }
+        await app.serverArchive.stop()
+    }
+
+    /// A wish made while an ordinary pass runs is not lost with it.
+    @Test func checkingDuringAPassStillHappens() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.serverArchive.canKeep }
+        let isLoading = Mutex(false)
+        server.intercept { request in
+            guard request.path.hasPrefix("/v1/blobs/") else { return nil }
+            isLoading.withLock { $0 = true }
+            try? await Task.sleep(for: .milliseconds(200))
+            return nil
+        }
+        try await server.add("neu@example.org", "Neu", uid: 9)
+        try await until("loading") { isLoading.withLock { $0 } }
+        app.serverArchive.verify()
+        try await until("checked") { !app.serverArchive.isWorking }
+        #expect(app.serverArchive.checked == "Alle Mails sind in Ordnung.")
+        await app.serverArchive.stop()
+    }
+
+    @Test func aTokenThatStaysIsSaid() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        try await server.connect(app, as: "jan")
+        try await until("loaded") { app.serverArchive.canKeep }
+        world.secrets.keeps.withLock { $0 = true }
+        await #expect { _ = try await app.serverArchive.disconnect(.delete) } throws: { "\($0)".contains("Schlüsselbund") }
+        #expect(!app.isServerCopy && !world.secrets.all.isEmpty)  // left all the same
+    }
+
+    /// The new copy does not open: „Dein bisheriges Archiv bleibt, wie es ist“.
+    @Test func aCopyThatDoesNotOpenLeavesTheArchiveOpen() async throws {
+        let server = try await Server()
+        defer { server.stop() }
+        let world = try World()
+        defer { world.remove() }
+        let app = world.app()
+        let before = try #require(app.archiveRoot)
+        let marker = CopyMarker(server: "http://127.0.0.1:\(server.port)", person: "jan", created: .now)
+        let copy = try ArchiveLayout.createCopy(at: world.root.appending(path: "ServerArchives/jan@127.0.0.1_\(server.port)"), marker: marker)
+        try Data(repeating: 0x41, count: 8192).write(to: copy.indexURL)
+        try await server.connect(app, as: "jan")
+        #expect(app.serverArchive.connectError?.isEmpty == false)
+        #expect(app.archiveRoot == before && app.stats != nil && app.openError == nil && !app.isServerCopy)
+        #expect(await server.devices.devices(person: "jan").isEmpty && world.secrets.all.isEmpty)
+    }
+
+    // MARK: The window
+
+    /// The split view asks its columns how high they are at almost no width. A bar whose text insists
+    /// on all its lines then needs 2,000 pt, and pushes the window's content out at the top.
+    @Test func theBarsDoNotPushTheWindowApart() async throws {
+        let world = try World()
+        defer { world.remove() }
+        let copy = world.root.appending(path: "ServerArchives/x")
+        _ = try ArchiveLayout.createCopy(at: copy, marker: CopyMarker(server: "http://access.example.ziti:8729", person: "jan", created: .now))
+        /// The app as it starts with that remembered.
+        func start(notice: Int?, search: String) throws -> AppModel {
+            var state = ServerArchiveModel.Remembered()
+            state.notice = notice
+            world.defaults.set([ServerArchiveModel.place(copy): try JSONEncoder().encode(state)], forKey: "serverArchives")
+            let app = world.app(archive: copy)
+            app.searchText = search
+            return app
+        }
+        // each bar alone: the older archive, and the incomplete copy
+        for app in try [start(notice: 12_345, search: ""), start(notice: nil, search: "rechnung")] {
+            let bars = NSHostingController(rootView: ServerArchiveBars(model: app))
+            func height(_ width: CGFloat) -> CGFloat { bars.sizeThatFits(in: CGSize(width: width, height: 10_000)).height }
+            for width in [0, 1, 40, 100] as [CGFloat] { #expect(height(width) > 0 && height(width) < 150, "\(width)") }
+            // The whole text at the smallest width of the column: with less room it still takes more lines.
+            #expect(height(250) > height(420))
+        }
+
+        let app = try start(notice: 12_345, search: "rechnung")
+        let content = NSHostingView(rootView: ContentView(model: app, tour: IntroTour(defaults: world.defaults), setup: SetupAssistant(defaults: world.defaults))
+            .frame(minWidth: 900, minHeight: 520))
+        content.frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        for _ in 0..<5 {
+            content.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(content.fittingSize.height < 800)
+        func split(_ view: NSView) -> NSSplitView? { view as? NSSplitView ?? view.subviews.lazy.compactMap(split).first }
+        let columns = try #require(split(content)), place = columns.convert(columns.bounds, to: content)
+        #expect(content.bounds.contains(place) && place.height < 800, "\(place)")  // the status bar has its room
+    }
+
     /// Waits for something that happens in the background.
     private func until(_ what: String, at place: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
         for _ in 0..<1500 {
@@ -336,6 +613,10 @@ private struct World {
     let root = FileManager.default.temporaryDirectory.appending(path: "mailkeeper-app-\(UUID().uuidString)").resolvingSymlinksInPath()
     let suite = "mailkeeper-test-\(UUID().uuidString)"
     let secrets = Memory()
+    var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
+    static let quick = ServerArchiveModel.Pace(ask: .milliseconds(20), pass: .milliseconds(50), fetch: .milliseconds(20), fetchAtMost: .milliseconds(200))
+    /// No pass comes by itself while the test runs.
+    static let slow = ServerArchiveModel.Pace(ask: .milliseconds(20), pass: .seconds(600), fetch: .milliseconds(20), fetchAtMost: .seconds(10))
 
     init() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -343,11 +624,10 @@ private struct World {
         UserDefaults(suiteName: suite)!.set(Data("[]".utf8), forKey: "knownArchives")
     }
 
-    @MainActor func app(archive: URL? = nil, bundleID: String = "de.example.MailKeeper.dev") -> AppModel {
+    @MainActor func app(archive: URL? = nil, bundleID: String = "de.example.MailKeeper.dev", pace: ServerArchiveModel.Pace = quick) -> AppModel {
         AppModel(defaults: UserDefaults(suiteName: suite)!, credentials: CredentialStore(backend: secrets),
                  environment: ["MAILKEEPER_ARCHIVE": (archive ?? root.appending(path: "local-archive")).path], bundleID: bundleID,
-                 pace: .init(ask: .milliseconds(20), pass: .milliseconds(50), fetch: .milliseconds(20), fetchAtMost: .milliseconds(200)),
-                 deviceName: "Mac von Jan")
+                 pace: pace, deviceName: "Mac von Jan")
     }
 
     func remove() {
@@ -364,9 +644,11 @@ private final class Server: @unchecked Sendable {
     private(set) var shas: [String] = []
     private var writer: ArchiveWriter?
     private let config: ServerConfig
+    /// Sees a request first, and may answer it.
+    typealias Hook = @Sendable (HTTPRequest) async -> HTTPResponse?
     /// What answers now: the API, or a status as if the server were in trouble.
     private final class Front: Sendable {
-        let api: Mutex<AccessAPI>, status = Mutex<Int?>(nil)
+        let api: Mutex<AccessAPI>, status = Mutex<Int?>(nil), hook = Mutex<Hook?>(nil)
         init(_ api: AccessAPI) { self.api = Mutex(api) }
     }
     private let front: Front
@@ -392,6 +674,7 @@ private final class Server: @unchecked Sendable {
         task = Task { [front] in
             try await HTTPServer.run(host: "127.0.0.1", port: 0, maxBody: AccessAPI.maxBody, bound: { bound.yield($0) }) { request in
                 if let status = front.status.withLock({ $0 }) { return AdminAPI.refusal(AdminError(status, "unavailable", "not now")) }
+                if let hook = front.hook.withLock({ $0 }), let answer = await hook(request) { return answer }
                 var request = request
                 request.headers["host"] = "access.example.ziti:8729"
                 return await front.api.withLock { $0 }.handle(request)
@@ -412,6 +695,15 @@ private final class Server: @unchecked Sendable {
     }
 
     func answer(_ status: Int?) { front.status.withLock { $0 = status } }
+
+    func intercept(_ hook: Hook?) { front.hook.withLock { $0 = hook } }
+
+    /// What the server says about jan's account.
+    func report(lastSuccess: Date, running: Bool = false) throws {
+        var account = ServerStatus.AccountStatus(lastAttempt: lastSuccess, lastSuccess: lastSuccess, newMessages: 0)
+        account.running = running
+        try ServerStatus(accounts: ["jan/a": account]).write(to: root.appending(path: "status.json"))
+    }
 
     func add(_ id: String, _ subject: String, uid: UInt32) async throws {
         let mail = Data("From: shop@example.org\r\nTo: jan@example.org\r\nSubject: \(subject)\r\nDate: Tue, 03 Nov 2026 10:00:00 +0100\r\nMessage-ID: <\(id)>\r\n\r\nHallo\r\n".utf8)
@@ -461,9 +753,14 @@ private final class Server: @unchecked Sendable {
 private final class Memory: SecretBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
+    /// It refuses to delete anything.
+    let keeps = Mutex(false)
     var all: [String: Data] { lock.withLock { values } }
     func write(_ secret: Data, key: String, label _: String, description _: String) throws { lock.withLock { values[key] = secret } }
     func read(key: String) throws -> Data? { all[key] }
     func exists(key: String) throws -> Bool { all[key] != nil }
-    func delete(key: String) throws { lock.withLock { values[key] = nil } }
+    func delete(key: String) throws {
+        if keeps.withLock({ $0 }) { throw CocoaError(.fileWriteNoPermission) }
+        lock.withLock { values[key] = nil }
+    }
 }
