@@ -15,6 +15,8 @@ public enum ArchiveError: Error, CustomStringConvertible, Sendable {
     case layoutMismatch(path: String)
     /// Input the archive refuses (a message for the user, German like the UI).
     case invalid(String)
+    /// A decision or a mail for the copy of a server's archive (`copy.json`).
+    case copyIsReadOnly
 
     public var description: String {
         switch self {
@@ -25,6 +27,7 @@ public enum ArchiveError: Error, CustomStringConvertible, Sendable {
         case .unsupportedFormat(let v): String(localized: "archive format \(v) is newer than this version supports")
         case .layoutMismatch(let path): String(localized: "Die Formatangabe in archive.json passt nicht zu den Ordnern unter blobs/ (\(path)). MailKeeper öffnet das Archiv nicht, damit keine Mail als fehlend gilt. Stelle die ursprüngliche archive.json wieder her, etwa aus dem Backup.")
         case .invalid(let message): message
+        case .copyIsReadOnly: String(localized: "Dieses Archiv ist die Kopie eines Server-Archivs. Ändern lässt es sich nur auf dem Server.")
         }
     }
 }

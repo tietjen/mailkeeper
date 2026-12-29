@@ -160,6 +160,7 @@ public struct LocationInfo: Sendable, Equatable {
 /// Not thread-safe: owned by the archive writer.
 public final class Journal {
     public let root: URL
+    private let readOnly: Bool
     private var handles: [String: FileHandle] = [:]
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -167,8 +168,9 @@ public final class Journal {
         return e
     }()
 
-    init(root: URL) {
+    init(root: URL, readOnly: Bool = false) {
         self.root = root
+        self.readOnly = readOnly
     }
 
     deinit {
@@ -176,6 +178,8 @@ public final class Journal {
     }
 
     public func append(_ event: JournalEvent) throws {
+        // Every decision is journalled before anything else changes: the one lock of a copy.
+        guard !readOnly else { throw ArchiveError.copyIsReadOnly }
         var line = try encoder.encode(event)
         line.append(0x0A)
         let handle = try handleFor(account: event.account, time: event.time)

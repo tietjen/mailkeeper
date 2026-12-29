@@ -4626,6 +4626,16 @@
         }
       }
     },
+    "Die Datei copy.json ist nicht lesbar (%@). MailKeeper öffnet das Archiv nicht, damit eine Kopie nicht geändert wird.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file copy.json cannot be read (%@). MailKeeper does not open the archive, so that a copy is not changed."
+          }
+        }
+      }
+    },
     "Die Datei ließ sich nicht lesen.": {
       "localizations": {
         "en": {
@@ -12192,6 +12202,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "this Mac does not support Apple Intelligence"
+          }
+        }
+      }
+    },
+    "Dieser Ordner enthält schon ein Archiv (%@). Eine Kopie braucht einen leeren Ordner.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This folder already holds an archive (%@). A copy needs an empty folder."
+          }
+        }
+      }
+    },
+    "Dieses Archiv ist die Kopie eines Server-Archivs. Ändern lässt es sich nur auf dem Server.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This archive is a copy of a server archive. It can only be changed on the server."
           }
         }
       }

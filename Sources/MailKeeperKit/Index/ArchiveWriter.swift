@@ -43,6 +43,8 @@ public struct RebuildReport: Sendable, Equatable {
 /// blob durable → journal event → journal fsync → index commit.
 public actor ArchiveWriter {
     public nonisolated let layout: ArchiveLayout
+    /// The copy of a server's archive: nothing is journalled, ingested or rebuilt here.
+    public nonisolated let isCopy: Bool
     private let lock: ArchiveLock
     private var db: Database
     private let journal: Journal
@@ -51,10 +53,11 @@ public actor ArchiveWriter {
     public init(layout: ArchiveLayout) throws {
         self.layout = layout
         lock = try ArchiveLock(layout)
+        isCopy = try layout.copyMarker() != nil
         layout.removeTemporaryFiles()  // only the lock holder may touch staging files
         db = try Database(path: layout.indexURL.path)
         try Schema.migrate(db)
-        journal = Journal(root: layout.journalURL)
+        journal = Journal(root: layout.journalURL, readOnly: isCopy)
         blobs = layout.blobs
     }
 
@@ -88,6 +91,8 @@ public actor ArchiveWriter {
     /// index commits, so a crash can leave journal events without index rows (a rebuild adds
     /// them) but never index rows without journal events.
     public func ingest(_ batch: [(data: Data, location: LocationInfo)]) throws -> [IngestResult] {
+        // Before the journal would refuse: the mail file is stored first and would be left over.
+        guard !isCopy else { throw ArchiveError.copyIsReadOnly }
         let now = Date().timeIntervalSince1970
         return try db.transaction {
             let results = try batch.map { try ingestOne($0.data, at: $0.location, mode: .live, time: now) }
@@ -312,6 +317,8 @@ public actor ArchiveWriter {
     }
 
     public func rebuildIndex(progress: (@Sendable (Int) -> Void)? = nil) throws -> RebuildReport {
+        // A rebuild never appends to the journal, so the lock there would not stop it.
+        guard !isCopy else { throw ArchiveError.copyIsReadOnly }
         let fresh = layout.root.appending(path: "index.rebuild.sqlite").path
         let target = layout.indexURL.path
         Self.removeDatabaseFiles(fresh)
