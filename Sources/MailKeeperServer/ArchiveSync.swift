@@ -123,7 +123,13 @@ public struct ArchiveSync: Sendable {
                 continue
             case .diverged, .unclear:
                 await applyWhatIsHere()
+                try Task.checkCancellation()
                 throw Problem.keepsDiverging
+            }
+            // Only now: until the journal is complete, a month could still be missing in between.
+            if try await writer.journalArrivedLate() {
+                try await writer.resetCopy(settingJournalAsideAs: nil)
+                pass.offers = Offers()
             }
             try await writer.setMailboxRoles(manifest.roles)
             if try await loadMails(&pass, progress) { break }
@@ -144,8 +150,7 @@ public struct ArchiveSync: Sendable {
         /// Mails the server answered with a 5xx.
         var refused = 0
         var shown = Progress(loaded: 0, total: 0)
-        /// How often the items of the last step were offered in a row.
-        var offered: [String: Int] = [:]
+        var offers = Offers()
 
         mutating func show(_ loaded: Int, of total: Int, _ progress: (Progress) -> Void) {
             let total = max(total, shown.total)
@@ -153,6 +158,19 @@ public struct ArchiveSync: Sendable {
             guard next != shown else { return }
             shown = next
             progress(next)
+        }
+    }
+
+    /// An item stays in the queue if its file turned out damaged. Then it is loaded anew, but only
+    /// once: a disk that does not keep what it is given must not hold the run for ever.
+    private struct Offers {
+        /// How often the items of the last step were offered in a row.
+        private var counts: [String: Int] = [:]
+
+        /// The files of the items offered too often. Called once per step.
+        mutating func hopeless(among items: [CopyItem]) -> Set<String> {
+            counts = Dictionary(items.map { ($0.key, (counts[$0.key] ?? 0) + 1) }) { $1 }
+            return Set(items.filter { counts[$0.key]! > 2 }.flatMap(\.shas))
         }
     }
 
@@ -194,14 +212,15 @@ public struct ArchiveSync: Sendable {
     /// The copy shows everything that is on this disk, whatever the server does. An error here must not
     /// hide the reason why the run ends.
     private func applyWhatIsHere() async {
+        var offers = Offers()
         do {
-            while true {
+            while !Task.isCancelled {
                 let items = try await writer.nextCopyItems(limit: Self.step)
                 guard !items.isEmpty else { return }
                 let shas = items.flatMap(\.shas), identified = try await writer.knownFiles(among: shas).identified
                 // Out of the way of the others until the next run.
                 let notHere = shas.filter { !identified.contains($0) || !writer.layout.blobs.contains($0) }
-                try await writer.applyCopied(items, identities: [:], missing: Set(notHere))
+                try await writer.applyCopied(items, identities: [:], missing: offers.hopeless(among: items).union(notHere))
             }
         } catch {}
     }
@@ -271,10 +290,7 @@ public struct ArchiveSync: Sendable {
             isFirst = false
             try Task.checkCancellation()
 
-            // An item stays if its file turned out damaged. Then it is loaded anew, but only once:
-            // a disk that does not keep what it is given must not hold the run for ever.
-            pass.offered = Dictionary(items.map { ($0.key, (pass.offered[$0.key] ?? 0) + 1) }) { $1 }
-            var missing = Set(items.filter { pass.offered[$0.key]! > 2 }.flatMap(\.shas))
+            var missing = pass.offers.hopeless(among: items)
             let shas = Set(items.flatMap(\.shas)).subtracting(missing)
             let known = try await writer.knownFiles(among: Array(shas))
             let blobs = writer.layout.blobs
@@ -284,27 +300,45 @@ public struct ArchiveSync: Sendable {
                 pass.show(done, of: total, progress)
             }
 
-            var identities: [String: String] = [:]
+            var identities: [String: String] = [:], refused: Set<String> = []
             // In the order of the items: newest first here, too.
             var asked = ready
             let open = items.flatMap(\.shas).filter { shas.contains($0) && asked.insert($0).inserted }
-            try await ask(for: open) { sha, answer in
-                switch answer {
-                case .missing: missing.insert(sha)
-                case .refused(let refusal):
-                    pass.refused += 1
-                    guard pass.refused < Self.maxRefused else { throw refusal }
-                    missing.insert(sha)
-                case .mail(let identity, let loaded):
-                    identities[sha] = identity
-                    if loaded { pass.loaded += 1 }
-                    guard !known.indexed.contains(sha) else { return }
-                    done += 1
-                    pass.show(done, of: total, progress)
+            do {
+                try await ask(for: open) { sha, answer in
+                    switch answer {
+                    case .missing: missing.insert(sha)
+                    case .refused(let refusal):
+                        refused.insert(sha)
+                        pass.refused += 1
+                        guard pass.refused < Self.maxRefused else { throw refusal }
+                        missing.insert(sha)
+                    case .mail(let identity, let loaded):
+                        identities[sha] = identity
+                        if loaded { pass.loaded += 1 }
+                        guard !known.indexed.contains(sha) else { return }
+                        done += 1
+                        pass.show(done, of: total, progress)
+                    }
                 }
+            } catch {
+                // What arrived shows up all the same: the next runs may end in this step again. The
+                // reason why this one ends counts, not what goes wrong here.
+                if !(error is CancellationError), !Task.isCancelled {
+                    let complete = items.filter { $0.shas.allSatisfy { ready.contains($0) || identities[$0] != nil } }
+                    try? await writer.applyCopied(complete, identities: identities, missing: [])
+                    try? await postpone(items, with: refused)
+                }
+                throw error
             }
             try await writer.applyCopied(items, identities: identities, missing: missing)
+            try await postpone(items, with: refused)
         }
+    }
+
+    private func postpone(_ items: [CopyItem], with refused: Set<String>) async throws {
+        guard !refused.isEmpty else { return }
+        try await writer.postpone(items.filter { !refused.isDisjoint(with: $0.shas) })
     }
 
     /// A few at a time. After an error nothing new is asked for, but what is under way may arrive:

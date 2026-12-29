@@ -579,6 +579,26 @@ struct ArchiveCopyApplyTests {
         return w
     }
 
+    /// A month that comes after the next one of its account, in whatever pieces, is remembered until the
+    /// journal was read anew.
+    @Test func aMonthThatComesLateIsRemembered() async throws {
+        let copy = try await emptyCopy()
+        for file in ["_archive/2026-02.jsonl", "a/2026-01.jsonl", "a/2026-02.jsonl", "ab/2026-01.jsonl"] { try await copy.appendCopied(line, to: file, at: 0) }
+        try await copy.appendCopied(line, to: "a/2026-02.jsonl", at: Int64(line.count))
+        try await copy.appendCopied(line, to: "_archive/2026-03.jsonl", at: 0)
+        #expect(try await !copy.journalArrivedLate())
+        for (file, offset) in [("a/2026-01.jsonl", Int64(line.count)), ("_archive/2026-01.jsonl", 0)] {
+            try await copy.appendCopied(line, to: file, at: offset)
+            #expect(try await copy.journalArrivedLate())
+            try await copy.prepareCopy()
+            #expect(try await copy.journalArrivedLate())
+            let files = try await copy.copiedFiles()
+            try await copy.resetCopy(settingJournalAsideAs: nil)
+            #expect(try await !copy.journalArrivedLate())
+            #expect(try await copy.copiedFiles() == files)
+        }
+    }
+
     // MARK: What the sync will do
 
     private func emptyCopy() async throws -> ArchiveWriter {

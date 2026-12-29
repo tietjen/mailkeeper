@@ -54,6 +54,7 @@ extension ArchiveWriter {
         CREATE INDEX IF NOT EXISTS copy_decisions_identity ON copy_decisions(identity, time);
         CREATE TABLE IF NOT EXISTS copy_identities(sha256 TEXT PRIMARY KEY, identity TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS copy_aside(name TEXT PRIMARY KEY) WITHOUT ROWID;  -- journals set aside, until the person was told
+        CREATE TABLE IF NOT EXISTS copy_late(file TEXT PRIMARY KEY) WITHOUT ROWID;  -- came after a later month
         """
 
     private func requireCopy() throws {
@@ -105,6 +106,7 @@ extension ArchiveWriter {
             let sha = try sha256OfFile(url.path)
             let purged = try db.transaction {
                 let purged = try enqueue(data, of: file, at: offset)
+                try markIfLate(file)
                 try setCopied(file, CopiedFile(size: offset + Int64(data.count), sha256: sha))
                 return purged
             }
@@ -116,6 +118,22 @@ extension ArchiveWriter {
             }
             throw error
         }
+    }
+
+    /// A later month of the same account is here already: its events, which take back older ones, went
+    /// in first. Only the journal read anew in its order puts that right. Never set by that itself.
+    private func markIfLate(_ file: String) throws {
+        let folder = file.prefix { $0 != "/" }
+        // Not LIKE: "_" stands for any character there. "0" comes right after "/".
+        guard try db.queryOne("SELECT 1 FROM copy_files WHERE name > ? AND name < ? LIMIT 1", [.text(file), .text(folder + "0")], { _ in true }) != nil else { return }
+        try db.run("INSERT OR IGNORE INTO copy_late(file) VALUES (?)", [.text(file)])
+    }
+
+    /// Something of the journal came after a later month. Once the journal is complete,
+    /// `resetCopy(settingJournalAsideAs: nil)` is due, which also forgets this.
+    public func journalArrivedLate() throws -> Bool {
+        try requireCopy()
+        return try db.queryOne("SELECT 1 FROM copy_late LIMIT 1", []) { _ in true } != nil
     }
 
     private func setCopied(_ file: String, _ state: CopiedFile) throws {
@@ -307,6 +325,15 @@ extension ArchiveWriter {
             WHERE sha256 IS NOT NULL AND missing = 0 AND sha256 NOT IN (SELECT sha256 FROM message_blobs)
             """) { $0.int(0) } ?? 0
         return (Int(here), Int(waiting))
+    }
+
+    /// Behind all others: with mails the server cannot read always in front, a run would end at them
+    /// before it gets to the rest. Until there is news about their place or the journal is read anew.
+    public func postpone(_ items: [CopyItem]) throws {
+        try requireCopy()
+        try db.transaction {
+            for item in items { try db.run("UPDATE copy_queue SET date = NULL WHERE key = ?", [.text(item.key)]) }
+        }
     }
 
     public func retryMissing() throws {

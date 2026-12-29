@@ -140,6 +140,19 @@ private final class Server: @unchecked Sendable {
         return sha256Hex(data)
     }
 
+    /// Events of any month, as if `mailkeeperd` had run then.
+    func write(_ events: [JournalEvent], mails: [Data] = []) async throws {
+        try replacing {
+            let layout = try ArchiveLayout.openExisting(at: archive)
+            for mail in mails { try layout.blobs.put(mail) }
+            let journal = Journal(root: layout.journalURL)
+            for event in events { try journal.append(event) }
+            try journal.sync()
+        }
+        _ = try await writer.rebuildIndex()
+        try replacing {}  // no reader gets into a new index before its writer has looked into it
+    }
+
     var files: [String] { get throws { try mailFiles(writer.layout) } }
 
     func backUp() throws {
@@ -532,6 +545,29 @@ struct ArchiveSyncTests {
         try copy.isLike(server)
     }
 
+    /// The same while the server is inconsistent, with a damaged file that cannot be deleted.
+    @Test func aFileThatCannotBeDeletedDoesNotHoldTheRun() async throws {
+        let server = try await Server()
+        let copy = try Copy(of: server)
+        try await copy.run()
+        _ = try await server.writer.updateFlags(account: "parasec", mailbox: "INBOX", uidValidity: 7, [RemoteFlags(uid: 2, flags: ["\\Seen"])])
+        let file = copy.layout.blobs.url(for: sha256Hex(mail("2@example.org", subject: "Mail 2"))), folder = file.deletingLastPathComponent().path
+        try Data("kaputt".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        server.onAnswer { path, answer in
+            guard path == "/v1/archive" else { return answer }
+            return edited(answer) { json in
+                json["files"] = (json["files"] as? [[String: Any]] ?? []) + [["name": "zzz/2026-01.jsonl", "size": 5, "sha256": String(repeating: "0", count: 64)]]
+            }
+        }
+        await #expect(throws: ArchiveSync.Problem.keepsDiverging) { try await copy.run() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        server.quiet()
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+    }
+
     /// A disk that does not keep what it is given must not hold the run for ever.
     @Test func aFileThatIsNeverRightDoesNotStopTheRun() async throws {
         let server = try await Server()
@@ -664,6 +700,107 @@ struct ArchiveSyncTests {
         #expect(try await copy.run().setAside == nil)
     }
 
+    // MARK: Months
+
+    private static let january = 1_799_539_200.0, february = 1_802_217_600.0, march = 1_804_636_800.0
+    private static let monthMails = (1...5).map { mail("m\($0)@example.org", subject: "Monat \($0)") }
+
+    private static func seen(_ i: Int, _ time: Double, flags: [String] = []) -> JournalEvent {
+        .seen(LocationInfo(account: "a", mailbox: "INBOX", uidValidity: 1, uid: UInt32(i), internalDate: Date(timeIntervalSince1970: january + Double(i)), flags: flags),
+              sha256: sha256Hex(monthMails[i - 1]), time: time)
+    }
+
+    private static func ofJanuary() -> [JournalEvent] {
+        [.account("a", kind: "imap", name: "a", time: january), seen(1, january), seen(2, january + 1), seen(3, january + 2),
+         .trash(.trashed, identity: "mid:<m2@example.org>", time: january + 3)]
+    }
+
+    /// Takes back what January did: nothing of it may be undone when January comes later.
+    private static func ofFebruary() -> [JournalEvent] {
+        [.gone(account: "a", mailbox: "INBOX", uidValidity: 1, uid: 1, time: february), seen(3, february, flags: ["\\Seen"]), seen(4, february + 1),
+         .trash(.untrashed, identity: "mid:<m2@example.org>", time: february + 2)]
+    }
+
+    @Test(arguments: [404, 409])
+    func aMonthThatComesLateChangesNothingOfTheNext(status: Int) async throws {
+        let server = try await Server(filled: false)
+        try await server.write(Self.ofJanuary() + Self.ofFebruary(), mails: Array(Self.monthMails.prefix(4)))
+        let copy = try Copy(of: server)
+        for _ in 0..<2 {
+            server.onAnswer { path, answer in path.contains("/2027-01.jsonl") ? AdminAPI.refusal(AdminError(status, "code", "no")) : answer }
+            await #expect(throws: ArchiveSync.Problem.keepsDiverging) { try await copy.run() }
+        }
+        server.quiet()
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+        #expect(Set(server.askedMails).count == 4 && server.askedMails.count == 4)
+        server.quiet()
+        _ = try await copy.run()
+        #expect(server.asked == ["/v1/archive"])
+    }
+
+    enum Break: CaseIterable { case none, line, crash }
+
+    /// The first run gets through without January. Then it is there, and all is read anew, even if
+    /// something breaks before that.
+    @Test(arguments: Break.allCases)
+    func aMonthThatWasNotListedIsReadInItsPlace(how: Break) async throws {
+        let server = try await Server(filled: false)
+        try await server.write(Self.ofJanuary() + Self.ofFebruary(), mails: Array(Self.monthMails.prefix(4)))
+        let copy = try Copy(of: server)
+        server.onAnswer { path, answer in
+            guard path == "/v1/archive" else { return answer }
+            return edited(answer) { json in json["files"] = (json["files"] as? [[String: Any]])?.filter { !("\($0["name"] ?? "")".hasSuffix("2027-01.jsonl")) } }
+        }
+        #expect(try await copy.run().loaded == 2)
+        let loaded = server.askedMails
+        server.quiet()
+        switch how {
+        case .none: break
+        case .line:  // one of the two late files is here, the other is not
+            server.onRequest { number, _ in number > 2 ? .beforeTheAnswer : nil }
+            await #expect { try await copy.run() } throws: { isUnreachable($0) }
+            server.quiet()
+        case .crash:
+            for folder in ["_archive", "a"] {
+                let name = folder + "/2027-01.jsonl"
+                try await copy.writer.appendCopied(try Data(contentsOf: server.writer.layout.journalURL.appending(path: name)), to: name, at: 0)
+            }
+            try copy.closed {}
+        }
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+        #expect(Set(server.askedMails).isDisjoint(with: loaded) && server.askedMails.count == 2)
+    }
+
+    /// The rest of the old month comes before the new one: nothing to read anew.
+    @Test func theTurnOfTheMonthIsNothingSpecial() async throws {
+        let server = try await Server(filled: false)
+        try await server.write(Self.ofJanuary(), mails: Self.monthMails)
+        let copy = try Copy(of: server)
+        let index = copy.layout.indexURL.path
+        // a row the journal knows nothing about: gone when the index is made anew
+        server.onRequest { [weak server] number, path in
+            guard number == 4, let server else { return nil }
+            #expect(path.hasPrefix("/v1/blobs/"))
+            try Database(path: index).run("INSERT INTO accounts(id, kind, display_name, created) VALUES ('sentinel', 'x', 'x', 0)")
+            try await server.write([Self.seen(5, Self.january + 9)] + Self.ofFebruary())
+            return nil
+        }
+        var sync = copy.sync()
+        sync.lookAgain = .zero
+        #expect(try await sync.run { _ in }.missing == 0)
+        #expect(server.asked.contains { $0.contains("2027-02") })
+        // and once more between two runs
+        server.quiet()
+        try await server.write([.gone(account: "a", mailbox: "INBOX", uidValidity: 1, uid: 4, time: Self.february + 9), Self.seen(3, Self.march)])
+        try await copy.run()
+        let db = try Database(path: index)
+        #expect(try db.queryOne("SELECT 1 FROM accounts WHERE id = 'sentinel'") { _ in true } == true)
+        try db.run("DELETE FROM accounts WHERE id = 'sentinel'")
+        try copy.isLike(server)
+    }
+
     /// What is listed is checked before anything here is judged by it.
     @Test func aListThatCannotBeRightChangesNothing() async throws {
         let server = try await Server()
@@ -777,6 +914,27 @@ struct ArchiveSyncTests {
         try copy.isLike(server)
     }
 
+    /// Three are enough to end every run, and they are the newest. The others get here all the same.
+    @Test func mailsTheServerCannotReadDoNotHideTheOthers() async throws {
+        let server = try await Server()
+        for i in 50..<70 { try await server.add(mail("o\(i)@example.org", subject: "Andere \(i)"), uid: UInt32(i)) }
+        var broken: [String] = []
+        for i in 101...103 { broken.append(try await server.add(mail("k\(i)@example.org", subject: "Kaputt \(i)"), uid: UInt32(i))) }
+        let copy = try Copy(of: server)
+        server.onAnswer { [broken] path, answer in
+            broken.contains(where: path.contains) ? AdminAPI.refusal(AdminError(503, "unavailable", "no")) : answer
+        }
+        func visible() throws -> Int { try facts(copy.writer)["files"]!.count }
+        for run in 1...3 {
+            await #expect(throws: AdminClient.Failure.refused(status: 503, code: "unavailable", message: "no")) { try await copy.run() }
+            #expect(try visible() == mailFiles(copy.layout).count && visible() > 0, "\(run)")
+            if run > 1 { #expect(try visible() == 28, "\(run)") }
+        }
+        server.quiet()
+        #expect(try await copy.run().loaded == 3)
+        try copy.isLike(server)
+    }
+
     /// In trouble only for a moment.
     @Test func aMailRefusedOnceIsAskedForOnceMore() async throws {
         let server = try await Server()
@@ -829,6 +987,14 @@ struct ArchiveSyncTests {
         server.quiet()
         #expect(try await copy.run().loaded == 5)
         try copy.isLike(server)
+    }
+
+    /// Cancelled before it began, a call can be over before anybody waits for it.
+    @Test func aCallThatEndsBeforeAnybodyWaitsReturns() async throws {
+        let answers = Answers(), task = URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:9/")!)
+        await #expect {
+            _ = try await answers.answer(to: task) { answers.urlSession(.shared, task: task, didCompleteWithError: URLError(.cancelled)) }
+        } throws: { ($0 as? URLError)?.code == .cancelled }
     }
 
     @Test func aCancelledRunStopsAndGoesOnLater() async throws {

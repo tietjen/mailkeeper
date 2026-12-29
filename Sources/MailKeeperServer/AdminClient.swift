@@ -178,21 +178,33 @@ struct ServerLine: Sendable {
 
 /// The delegate of a `ServerLine`'s session. `URLSession.data(for:)` would take in an answer of any
 /// length before one could look at it.
-private final class Answers: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class Answers: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private struct Open {
         var data = Data()
         var isTooLong = false
-        let done: CheckedContinuation<(Data, URLResponse?), any Error>
+        var done: CheckedContinuation<(Data, URLResponse?), any Error>?
+        /// It ended before `done` was there.
+        var early: Result<(Data, URLResponse?), any Error>?
     }
 
     private let lock = NSLock()
     private var open: [Int: Open] = [:]
 
-    func answer(to task: URLSessionDataTask) async throws -> (Data, URLResponse?) {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { done in
-                lock.withLock { open[task.taskIdentifier] = Open(done: done) }
-                task.resume()  // cancelled already, it ends at once with that error
+    /// `beforeWaiting`: for tests.
+    func answer(to task: URLSessionDataTask, beforeWaiting: () -> Void = {}) async throws -> (Data, URLResponse?) {
+        let id = task.taskIdentifier
+        // Before anything can end the task: if the caller was cancelled already, `onCancel` comes first,
+        // and the task may have ended before anybody waits for it.
+        lock.withLock { open[id] = Open() }
+        return try await withTaskCancellationHandler {
+            beforeWaiting()
+            return try await withCheckedThrowingContinuation { done in
+                let early = lock.withLock {
+                    let early = open[id]?.early
+                    if early == nil { open[id]?.done = done } else { open[id] = nil }
+                    return early
+                }
+                if let early { done.resume(with: early) } else { task.resume() }
             }
         } onCancel: { task.cancel() }
     }
@@ -211,10 +223,15 @@ private final class Answers: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        guard let ended = lock.withLock({ open.removeValue(forKey: task.taskIdentifier) }) else { return }
-        if ended.isTooLong { return ended.done.resume(throwing: AdminClient.Failure.notTheAPI) }
-        if let error { return ended.done.resume(throwing: error) }
-        ended.done.resume(returning: (ended.data, task.response))
+        let id = task.taskIdentifier
+        let (done, result) = lock.withLock { () -> (CheckedContinuation<(Data, URLResponse?), any Error>?, Result<(Data, URLResponse?), any Error>) in
+            let ended = open[id]
+            let result: Result<(Data, URLResponse?), any Error> = if ended?.isTooLong == true { .failure(AdminClient.Failure.notTheAPI) }
+                else if let error { .failure(error) } else { .success((ended?.data ?? Data(), task.response)) }
+            if ended?.done == nil { open[id]?.early = result } else { open[id] = nil }
+            return (ended?.done, result)
+        }
+        done?.resume(with: result)
     }
 
     /// As in `PaperlessClient.NoRedirects`.
