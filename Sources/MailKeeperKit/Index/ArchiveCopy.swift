@@ -139,7 +139,10 @@ extension ArchiveWriter {
             case .gone:
                 try queue(event, line: line, file: file, pos: pos)
             case .purged:
-                guard try applyDecision(event) else { continue }
+                guard let identity = event.identity, try applyDecision(event) else { continue }
+                // Its example, too: a rebuild has none (the mail is not there any more), and a copy
+                // must not depend on whether the mail had been loaded.
+                try db.run("DELETE FROM memory_items WHERE id = ?", [.text("ex:" + identity)])
                 for sha in event.shas ?? [] {
                     // What is left of an item (another file at the same place, "gone") no longer waits for this one.
                     try db.run("UPDATE copy_queue SET missing = 0 WHERE key IN (SELECT key FROM copy_queue WHERE sha256 = ?)", [.text(sha)])
@@ -368,10 +371,13 @@ extension ArchiveWriter {
 
     // MARK: Files
 
-    /// Cuts journal files to what the index knows. True: one is shorter than that.
+    /// Cuts journal files to what the index knows. True: the index has to be made anew from them,
+    /// because one is shorter than that or the index was lost and knows none. Then nothing is cut:
+    /// losing the index must not cost the journal (ADR-0001).
     private func cutToKnown() throws -> Bool {
-        let known = try copiedFiles()
-        for file in journalFiles() {
+        let known = try copiedFiles(), files = journalFiles()
+        guard !known.isEmpty else { return !files.isEmpty }
+        for file in files {
             let url = layout.journalURL.appending(path: file)
             guard let size = known[file]?.size else {
                 unlink(url.path)

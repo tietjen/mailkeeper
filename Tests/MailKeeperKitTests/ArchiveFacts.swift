@@ -2,7 +2,8 @@ import Foundation
 @testable import MailKeeperKit
 
 /// What an index says about its archive, without row numbers: a copy must say the same as the
-/// server's own index. The same file is in MailKeeperServerTests (test targets share no code).
+/// server's own index. The same file is in MailKeeperKitTests and MailKeeperServerTests (test targets
+/// share no code).
 ///
 /// Left out on purpose, because they already depend on the order in which mails are taken in (an
 /// ordinary rebuild differs from the live index there, too): `first_seen`, and which file is the

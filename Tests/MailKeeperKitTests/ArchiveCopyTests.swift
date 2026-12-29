@@ -162,6 +162,53 @@ struct ArchiveCopyApplyTests {
         #expect(try facts(copy) == before)
     }
 
+    /// The example of a purged mail goes with it, as in a rebuild: whether the decision came
+    /// before the mail was loaded, after it, or the mail was never loaded at all.
+    @Test(arguments: [true, false]) func aPurgedMailLeavesNoExample(loaded: Bool) async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let early = try identity("Im Papierkorb", in: origin), late = try identity("Abgelegt", in: origin)
+        try await origin.setUserClassification(identity: early, category: .invoice)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        while loaded, try await load(from: origin, to: copy, limit: 5) > 0 {}
+        try await origin.setUserClassification(identity: late, category: .invoice)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        let examples = "SELECT id FROM memory_items WHERE id IN ('ex:\(early)', 'ex:\(late)')"
+        #expect(try query(copy, examples).count == (loaded ? 2 : 0))
+        #expect(try await origin.trash([late]) == 1)
+        #expect(try await origin.purge([early, late]).messages == 2)
+        try await copyAll(from: origin, to: copy, chunk: 1)
+        #expect(try query(copy, examples).isEmpty)
+        let before = try facts(copy)
+        try await copy.resetCopy(settingJournalAsideAs: nil)
+        try await drain(copy)
+        #expect(try facts(copy) == before)
+    }
+
+    /// The index is only a projection (ADR-0001): without it the journal here is read again. The
+    /// identities were in it, too, so the items come back and the server is asked once more.
+    @Test(arguments: [false, true]) func aLostIndexCostsNoJournal(resetByHand: Bool) async throws {
+        let origin = try await origin()
+        var copy: ArchiveWriter? = try await emptyCopy()
+        try await copyAll(from: origin, to: copy!, chunk: 1_000)
+        let layout = copy!.layout, before = try facts(copy!), journal = try journalBytes(copy!), mails = try files(layout.blobsURL)
+        let known = try await copy!.copiedFiles()
+        copy = nil  // gives the lock back
+        for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: layout.indexURL.path + suffix) }
+
+        let again = try ArchiveWriter(layout: layout)
+        if resetByHand { try await again.resetCopy(settingJournalAsideAs: nil) } else { try await again.prepareCopy() }
+        #expect(try journalBytes(again) == journal)
+        #expect(try files(layout.blobsURL) == mails)
+        #expect(try await again.copiedFiles() == known)
+        let items = try await again.nextCopyItems(limit: 1_000)
+        #expect(items.count > 10)
+        await #expect(throws: ArchiveError.self) { try await again.applyCopied(items, identities: [:], missing: []) }
+        #expect(try await again.copyCounts() == (waiting: items.count, missing: 0))
+        try await copyAll(from: origin, to: again, chunk: 5)  // the roles come with each sync
+        #expect(try facts(again) == before)
+        #expect(try journalBytes(again) == journal)
+    }
+
     /// The first copy is complete; from then on only what changed arrives.
     @Test func laterChangesArriveToo() async throws {
         let origin = try await origin(), copy = try await emptyCopy()
@@ -313,6 +360,17 @@ struct ArchiveCopyApplyTests {
         #expect(try await copy.copiedFiles()[name] == CopiedFile(size: Int64(all.count), sha256: sha256Hex(all)))
         while try await load(from: origin, to: copy, limit: 5) > 0 {}
         #expect(try facts(copy) == facts(origin))
+    }
+
+    /// Nothing is known yet: what is whole is taken, the torn end goes.
+    @Test func aCrashInTheVeryFirstPieceIsMadeGood() async throws {
+        let copy = try await emptyCopy(), name = "a/2026-12.jsonl", url = copy.layout.journalURL.appending(path: name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (line + line.prefix(9)).write(to: url)
+        try await copy.prepareCopy()
+        #expect(try await copy.copiedFiles() == [name: CopiedFile(size: Int64(line.count), sha256: sha256Hex(line))])
+        try await copy.appendCopied(line, to: name, at: Int64(line.count))
+        #expect(try journalBytes(copy) == [name: line + line])
     }
 
     /// The other way round: the index knows more than the files have (a crash while the journal is
