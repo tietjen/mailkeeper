@@ -773,6 +773,62 @@ struct ArchiveSyncTests {
         #expect(Set(server.askedMails).isDisjoint(with: loaded) && server.askedMails.count == 2)
     }
 
+    /// Reading anew empties the index. What is on this disk is back in it before anything is asked for.
+    @Test(arguments: [false, true])
+    func aBreakAfterReadingAnewHidesNothing(asked: Bool) async throws {
+        let server = try await Server(filled: false)
+        try await server.write(Self.ofJanuary() + Self.ofFebruary(), mails: Array(Self.monthMails.prefix(4)))
+        // more than one step: only the first is asked for, and the mail that is new is in it
+        for i in 0..<220 { try await server.add(mail("o\(i)@example.org", subject: "Andere \(i)"), account: "b", uid: UInt32(i + 1)) }
+        let copy = try Copy(of: server)
+        if !asked {  // a month that comes late, or the person's own wish
+            server.onAnswer { path, answer in
+                guard path == "/v1/archive" else { return answer }
+                return edited(answer) { json in json["files"] = (json["files"] as? [[String: Any]])?.filter { !("\($0["name"] ?? "")".hasSuffix("2027-01.jsonl")) } }
+            }
+        }
+        try await copy.run()
+        func visible() throws -> Int { try facts(copy.writer)["files"]!.count }
+        let before = try visible()
+        #expect(before == (asked ? 224 : 222))
+        if asked { try await copy.writer.resetCopy(settingJournalAsideAs: nil) }
+        try await server.add(mail("n@example.org", subject: "Neu"), account: "b", uid: 900)
+        server.quiet()
+        server.onRequest { _, path in path.hasPrefix("/v1/blobs/") ? .beforeTheAnswer : nil }
+        await #expect { try await copy.run() } throws: { isUnreachable($0) }
+        #expect(try visible() >= before)
+        server.quiet()
+        #expect(try await copy.run().missing == 0)
+        try copy.isLike(server)
+        #expect(server.askedMails.count == (asked ? 1 : 3))
+    }
+
+    /// The same after a journal was set aside, also if the line breaks before the new one is complete.
+    @Test(arguments: [false, true])
+    func aBreakAfterSettingAsideHidesNothing(inTheJournal: Bool) async throws {
+        let server = try await Server()
+        for i in 100..<320 { try await server.add(mail("o\(i)@example.org", subject: "Andere \(i)"), uid: UInt32(i)) }
+        try server.backUp()
+        try await server.add(mail("x@example.org", subject: "X"), uid: 340)
+        let copy = try Copy(of: server)
+        try await copy.run()
+        try server.restore()
+        for i in 350..<353 { try await server.add(mail("n\(i)@example.org", subject: "Neu \(i)"), uid: UInt32(i)) }
+        server.quiet()
+        if inTheJournal {
+            server.onRequest { number, _ in number > 5 ? .beforeTheAnswer : nil }
+            await #expect { try await copy.run() } throws: { isUnreachable($0) }
+            #expect(try copy.asides.count == 1 && server.askedMails.isEmpty)
+            server.quiet()
+        }
+        server.onRequest { _, path in path.hasPrefix("/v1/blobs/") ? .beforeTheAnswer : nil }
+        await #expect { try await copy.run() } throws: { isUnreachable($0) }
+        #expect(try facts(copy.writer)["files"]!.count == 228)  // all but the one the server does not know
+        server.quiet()
+        #expect(try await copy.run().onlyHere == 1)
+        #expect(try facts(copy.writer) == facts(server.writer))
+    }
+
     /// The rest of the old month comes before the new one: nothing to read anew.
     @Test func theTurnOfTheMonthIsNothingSpecial() async throws {
         let server = try await Server(filled: false)

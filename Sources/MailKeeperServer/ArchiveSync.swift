@@ -111,6 +111,8 @@ public struct ArchiveSync: Sendable {
         var pass = Pass()
         // The journal alone can take minutes over a slow line. A first guess at the numbers.
         let here = try await writer.copyFileCounts().here
+        // An earlier run may have ended in the middle of it, or the person asked for it (`resetCopy`).
+        pass.isIndexEmptied = try await !writer.journalsSetAside().isEmpty || (here == 0 && hasMails)
         if manifest.messages > here { pass.show(here, of: manifest.messages, progress) }
         while true {
             let lately = try await startedOverLately(), mayStartOver = !pass.startedOver && !lately
@@ -118,6 +120,7 @@ public struct ArchiveSync: Sendable {
             case .good: break
             case .diverged where mayStartOver:
                 pass.startedOver = true
+                pass.isIndexEmptied = true
                 try await writer.resetCopy(settingJournalAsideAs: nameForAside())
                 manifest = try await look()
                 continue
@@ -130,6 +133,14 @@ public struct ArchiveSync: Sendable {
             if try await writer.journalArrivedLate() {
                 try await writer.resetCopy(settingJournalAsideAs: nil)
                 pass.offers = Offers()
+                pass.isIndexEmptied = true
+            }
+            // Reading anew emptied the index. What is on this disk goes back into it before anything is
+            // asked for: if the line breaks now, the copy shows as much as before.
+            if pass.isIndexEmptied {
+                pass.isIndexEmptied = false
+                await applyWhatIsHere()
+                try await writer.retryMissing()
             }
             try await writer.setMailboxRoles(manifest.roles)
             if try await loadMails(&pass, progress) { break }
@@ -146,6 +157,7 @@ public struct ArchiveSync: Sendable {
     /// What one run keeps in mind.
     private struct Pass {
         var startedOver = false
+        var isIndexEmptied = false
         var loaded = 0
         /// Mails the server answered with a 5xx.
         var refused = 0
@@ -183,11 +195,14 @@ public struct ArchiveSync: Sendable {
     /// Only before a first load. Later little comes at a time; and after a journal was set aside
     /// the mails are here already.
     private func checkSpace(for manifest: ArchiveManifest) async throws {
-        let hasMails = !((try? FileManager.default.contentsOfDirectory(atPath: writer.layout.blobsURL.path)) ?? []).isEmpty
         guard try await writer.copiedFiles().isEmpty, !hasMails, let free = freeSpace() else { return }
         let bytes = manifest.files.reduce(manifest.bytes) { Self.sum($0, $1.size) }
         let needed = Self.sum(Self.sum(bytes, bytes / 4), 1 << 30)  // the index, and room to work
         guard free >= needed else { throw Problem.notEnoughSpace(needed: needed, free: free) }
+    }
+
+    private var hasMails: Bool {
+        !((try? FileManager.default.contentsOfDirectory(atPath: writer.layout.blobsURL.path)) ?? []).isEmpty
     }
 
     /// The numbers are the server's: one too large must not end the app.
