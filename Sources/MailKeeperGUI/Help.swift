@@ -210,7 +210,7 @@ struct HelpWindow: View {
                 if shown.isEmpty { ContentUnavailableView.search(text: search) }
             }
             // outermost: inside of `searchable` it has no effect, and the titles were cut off
-            .navigationSplitViewColumnWidth(min: 190, ideal: 230)
+            .navigationSplitViewColumnWidth(min: 235, ideal: 235)
         } detail: {
             if let chapter = HelpBook.chapters.first(where: { $0.id == selection }) {
                 ScrollView {
