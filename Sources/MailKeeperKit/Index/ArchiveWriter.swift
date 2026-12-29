@@ -46,9 +46,9 @@ public actor ArchiveWriter {
     /// The copy of a server's archive: nothing is journalled, ingested or rebuilt here.
     public nonisolated let isCopy: Bool
     private let lock: ArchiveLock
-    private var db: Database
+    private(set) var db: Database
     private let journal: Journal
-    private let blobs: BlobStore
+    let blobs: BlobStore
 
     public init(layout: ArchiveLayout) throws {
         self.layout = layout
@@ -72,7 +72,7 @@ public actor ArchiveWriter {
     }
 
     /// Inserts an account or upgrades a placeholder created for a location without account event.
-    private func upsertAccount(_ a: AccountInfo, time: Double) throws {
+    func upsertAccount(_ a: AccountInfo, time: Double) throws {
         try db.run("""
             INSERT INTO accounts(id, kind, display_name, created) VALUES (?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, display_name = excluded.display_name
@@ -82,9 +82,12 @@ public actor ArchiveWriter {
 
     // MARK: Ingest
 
-    private enum Mode {
+    enum Mode {
         case live
         case replay(sha256: String, intact: Bool)
+        /// From the server of a copy, which also says which message it is: worked out here, the
+        /// identity of two mails sharing a Message-ID would depend on which one comes first.
+        case copied(sha256: String, identity: String)
     }
 
     /// Ingests a batch in one transaction (fast imports). The journal is fsync'ed before the
@@ -113,7 +116,7 @@ public actor ArchiveWriter {
         var labels: String
     }
 
-    private func ingestOne(_ data: Data, at loc: LocationInfo, mode: Mode, time: Double) throws -> IngestResult {
+    func ingestOne(_ data: Data, at loc: LocationInfo, mode: Mode, time: Double) throws -> IngestResult {
         let sha: String
         var intact = true
         var early: (parsed: ParsedMessage, identity: String)?
@@ -131,6 +134,7 @@ public actor ArchiveWriter {
             }
             sha = try blobs.put(data).sha256
         case .replay(let s, let ok): sha = s; intact = ok
+        case .copied(let s, _): sha = s
         }
         try db.run("INSERT OR IGNORE INTO blobs(sha256, size, added, verified) VALUES (?, ?, ?, ?)",
                    [.text(sha), .int(Int64(data.count)), .double(time), intact ? .double(time) : .null])
@@ -160,7 +164,7 @@ public actor ArchiveWriter {
         var messageRowID = try db.queryOne("SELECT message_id FROM message_blobs WHERE sha256 = ?", [.text(sha)]) { $0.int(0) }
         if messageRowID == nil {
             let parsed = early?.parsed ?? MIMEParser.parse(data)
-            let identity = try early?.identity ?? resolveIdentity(parsed, sha: sha)
+            let identity = if case .copied(_, let given) = mode { given } else { try early?.identity ?? resolveIdentity(parsed, sha: sha) }
             messageRowID = try db.queryOne("SELECT id FROM messages WHERE identity = ?", [.text(identity)]) { $0.int(0) }
             if messageRowID == nil {
                 messageRowID = try insertMessage(parsed, identity: identity, sha: sha, size: data.count, time: time)
@@ -335,7 +339,7 @@ public actor ArchiveWriter {
                     try upsertAccount(AccountInfo(id: event.account, kind: event.accountKind ?? "unknown",
                                                   name: event.accountName ?? event.account), time: event.time)
                 case .seen:
-                    guard let sha = event.sha256, BlobStore.isValidSHA(sha), let mailbox = event.mailbox else {
+                    guard let sha = event.sha256, BlobStore.isValidSHA(sha), let loc = event.location else {
                         report.skippedEvents += 1
                         return
                     }
@@ -345,10 +349,6 @@ public actor ArchiveWriter {
                     }
                     let intact = sha256Hex(data) == sha
                     if !intact { damaged.insert(sha) }
-                    let loc = LocationInfo(account: event.account, mailbox: mailbox, uidValidity: event.uidValidity,
-                                           uid: event.uid, providerID: event.providerID,
-                                           internalDate: event.internalDate.map(Date.init(timeIntervalSince1970:)),
-                                           flags: event.flags ?? [], labels: event.labels ?? [])
                     do {
                         _ = try ingestOne(data, at: loc, mode: .replay(sha256: sha, intact: intact), time: event.time)
                         report.locations += 1
@@ -368,22 +368,8 @@ public actor ArchiveWriter {
             // by time; equal times keep their journal order
             let ordered = archiveEvents.enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
             for event in ordered {
-                if event.kind == .memory {
-                    if let record = event.memory { try applyMemory(record, time: event.time) } else { report.skippedEvents += 1 }
-                    continue
-                }
-                guard let identity = event.identity else { report.skippedEvents += 1; continue }
-                if event.kind == .purged {
-                    try applyPurge(identity: identity, shas: event.shas ?? [], locations: event.locations ?? [], who: event.who,
-                                   time: event.time)
-                    missing.subtract(event.shas ?? [])  // deleted on purpose, not lost
-                } else if event.kind == .classified {
-                    try applyUserDecision(identity: identity, category: event.category, verdict: event.verdict, time: event.time)
-                } else if event.kind == .placed {
-                    try applyPlacement(account: event.account, identity: identity, mailbox: event.mailbox, time: event.time)
-                } else {
-                    try applyTrash(event.kind, identity: identity, time: event.time)
-                }
+                guard try applyDecision(event) else { report.skippedEvents += 1; continue }
+                if event.kind == .purged { missing.subtract(event.shas ?? []) }  // deleted on purpose, not lost
             }
             try db.execute("COMMIT")
         } catch {
@@ -405,9 +391,28 @@ public actor ArchiveWriter {
         return report
     }
 
+    /// An archive-wide event or a placement. False: it lacks what its kind needs.
+    func applyDecision(_ event: JournalEvent) throws -> Bool {
+        if event.kind == .memory {
+            guard let record = event.memory else { return false }
+            try applyMemory(record, time: event.time)
+            return true
+        }
+        guard let identity = event.identity else { return false }
+        switch event.kind {
+        case .purged:
+            try applyPurge(identity: identity, shas: event.shas ?? [], locations: event.locations ?? [], who: event.who, time: event.time)
+        case .classified: try applyUserDecision(identity: identity, category: event.category, verdict: event.verdict, time: event.time)
+        case .placed: try applyPlacement(account: event.account, identity: identity, mailbox: event.mailbox, time: event.time)
+        case .trashed, .untrashed: try applyTrash(event.kind, identity: identity, time: event.time)
+        case .account, .seen, .gone, .memory: return false
+        }
+        return true
+    }
+
     /// IMAP locations are identified by UID (they may also carry a provider id such as
     /// X-GM-MSGID); file locations by provider id.
-    private func markGoneRow(_ event: JournalEvent) throws {
+    func markGoneRow(_ event: JournalEvent) throws {
         if let uid = event.uid {
             try db.run("""
                 UPDATE locations SET on_server = 0
@@ -458,7 +463,7 @@ public actor ArchiveWriter {
 
     // MARK: Archive trash (Phase 4.3, ADR-0006 4)
 
-    private func isTombstoned(_ key: String) throws -> Bool {
+    func isTombstoned(_ key: String) throws -> Bool {
         try db.queryOne("SELECT 1 FROM tombstones WHERE key = ?", [.text(key)]) { _ in true } ?? false
     }
 
@@ -574,19 +579,26 @@ public actor ArchiveWriter {
                 report.messages += 1
             }
         }
-        // Blob files after the index commit, and only if nothing refers to them any more.
-        for sha in candidates where BlobStore.isValidSHA(sha) {
+        (report.blobs, report.bytes) = try removeUnreferencedBlobs(candidates)
+        return report
+    }
+
+    /// Blob files after the index commit, and only if nothing refers to them any more.
+    @discardableResult
+    func removeUnreferencedBlobs(_ shas: Set<String>) throws -> (blobs: Int, bytes: Int64) {
+        var removed = 0, bytes: Int64 = 0
+        for sha in shas where BlobStore.isValidSHA(sha) {
             let used = try db.queryOne("SELECT 1 FROM message_blobs WHERE sha256 = ? UNION SELECT 1 FROM locations WHERE sha256 = ?",
                                        [.text(sha), .text(sha)]) { _ in true } ?? false
             guard !used else { continue }
             let size = try db.queryOne("SELECT size FROM blobs WHERE sha256 = ?", [.text(sha)]) { $0.int(0) } ?? 0
             try db.run("DELETE FROM blobs WHERE sha256 = ?", [.text(sha)])
             if unlink(blobs.url(for: sha).path) == 0 {
-                report.blobs += 1
-                report.bytes += size
+                removed += 1
+                bytes += size
             }
         }
-        return report
+        return (removed, bytes)
     }
 
     private func applyPurge(identity: String, shas: [String], locations: [JournalEvent.Tombstone], who: String?, time: Double) throws {
@@ -672,10 +684,14 @@ public actor ArchiveWriter {
         try db.transaction {
             try db.run("DELETE FROM mailbox_roles WHERE account_id = ?", [.text(account)])
             for box in boxes where !box.specialUse.isEmpty {
-                try db.run("INSERT OR REPLACE INTO mailbox_roles(account_id, mailbox, roles) VALUES (?, ?, ?)",
-                           [.text(account), .text(box.name), .text(" " + box.specialUse.map(\.rawValue).sorted().joined(separator: " ") + " ")])
+                try insertRoles(box.specialUse.map(\.rawValue), account: account, mailbox: box.name)
             }
         }
+    }
+
+    func insertRoles(_ roles: [String], account: String, mailbox: String) throws {
+        try db.run("INSERT OR REPLACE INTO mailbox_roles(account_id, mailbox, roles) VALUES (?, ?, ?)",
+                   [.text(account), .text(mailbox), .text(" " + roles.sorted().joined(separator: " ") + " ")])
     }
 
     // MARK: Categories (Phase 5.4)

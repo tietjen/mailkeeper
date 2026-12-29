@@ -4626,6 +4626,16 @@
         }
       }
     },
+    "Die Daten vom Server passen nicht zur Kopie (%@).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The data from the server does not fit the copy (%@)."
+          }
+        }
+      }
+    },
     "Die Datei copy.json ist nicht lesbar (%@). MailKeeper öffnet das Archiv nicht, damit eine Kopie nicht geändert wird.": {
       "localizations": {
         "en": {
@@ -12232,6 +12242,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This archive is a copy of a server archive. It can only be changed on the server."
+          }
+        }
+      }
+    },
+    "Dieses Archiv ist keine Kopie eines Server-Archivs.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This archive is not a copy of a server archive."
           }
         }
       }

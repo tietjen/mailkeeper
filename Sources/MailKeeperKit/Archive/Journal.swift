@@ -90,6 +90,13 @@ public struct JournalEvent: Codable, Sendable, Equatable {
         case category = "cat", verdict = "vd", memory = "mem"
     }
 
+    /// Where a `seen` event saw the message.
+    var location: LocationInfo? {
+        guard let mailbox else { return nil }
+        return LocationInfo(account: account, mailbox: mailbox, uidValidity: uidValidity, uid: uid, providerID: providerID,
+                            internalDate: internalDate.map(Date.init(timeIntervalSince1970:)), flags: flags ?? [], labels: labels ?? [])
+    }
+
     public static func trash(_ kind: Kind, identity: String, time: Double = Date().timeIntervalSince1970) -> JournalEvent {
         JournalEvent(kind: kind, time: time, account: archiveAccount, identity: identity)
     }

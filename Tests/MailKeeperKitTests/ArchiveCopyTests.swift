@@ -141,3 +141,472 @@ struct ArchiveCopyMarkerTests {
         return out
     }
 }
+
+@Suite("Kopie: Journal anwenden")
+struct ArchiveCopyApplyTests {
+    @Test(arguments: [1, 3, 1_000]) func theCopyHoldsWhatTheServerHolds(chunk: Int) async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: chunk)
+        #expect(try facts(copy) == facts(origin))
+        #expect(try await copy.copyCounts() == (waiting: 0, missing: 0))
+        #expect(try journalBytes(copy) == journalBytes(origin))
+    }
+
+    @Test func appliedStepByStepEqualsBuiltAnew() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 3)
+        let before = try facts(copy)
+        try await copy.resetCopy(settingJournalAsideAs: nil)
+        #expect(try facts(copy)["messages"] == [])
+        try await drain(copy)  // the mails are already here
+        #expect(try facts(copy) == before)
+    }
+
+    /// The first copy is complete; from then on only what changed arrives.
+    @Test func laterChangesArriveToo() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let placed = try identity("Abgelegt", in: origin), noSpam = try identity("Kein Spam", in: origin)
+        _ = try await origin.ingest(sampleMessage(id: "<mail-new@example.org>", subject: "Neu"), at: at("privat", "INBOX", uid: 90, day: 90))
+        _ = try await origin.updateFlags(account: "privat", mailbox: "INBOX", uidValidity: 1, [RemoteFlags(uid: 6, flags: ["\\Answered"])])
+        _ = try await origin.markGone(account: "privat", mailbox: "INBOX", uidValidity: 1, uids: [11])
+        #expect(try await origin.markPresent(account: "privat", mailbox: "INBOX", uidValidity: 1, uids: [7]) == 1)
+        #expect(try await origin.trash([placed]) == 1)
+        #expect(try await origin.purge([placed]).blobs == 1)
+        try await origin.setUserClassification(identity: noSpam, category: .invoice)
+        try await copyAll(from: origin, to: copy, chunk: 2)
+        #expect(try facts(copy) == facts(origin))
+        #expect(try journalBytes(copy) == journalBytes(origin))
+    }
+
+    @Test func theNewestMailComesFirst() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        let all = try await copy.nextCopyItems(limit: 1_000)
+        #expect(try await copy.nextCopyItems(limit: 1) == [all[0]])
+        #expect(all.first?.shas == [try sha("Vergessen", in: origin)])
+        let days = try all.map { item in
+            try item.shas.first.flatMap { sha in
+                try query(origin, "SELECT max(internal_date) FROM locations WHERE sha256 = '\(sha)'").first.flatMap(Double.init)
+            } ?? 0
+        }
+        #expect(days == days.sorted(by: >))
+    }
+
+    @Test func aTrashedMailNeverShowsUpWhileLoading() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let trashed = try identity("Im Papierkorb", in: origin)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        var seenWhileOthersWait = false
+        while try await load(from: origin, to: copy, limit: 1) > 0 {
+            let state = try query(copy, "SELECT trashed IS NOT NULL FROM messages WHERE identity = '\(trashed)'")
+            if state.isEmpty { continue }
+            #expect(state == ["1"])
+            if try await copy.copyCounts().waiting > 0 { seenWhileOthersWait = true }
+        }
+        #expect(seenWhileOthersWait)
+    }
+
+    @Test func aForgottenExampleStaysForgottenWhileLoading() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        #expect(try await load(from: origin, to: copy, limit: 1) == 1)  // the newest: "Vergessen"
+        #expect(try await copy.copyCounts().waiting > 0)
+        #expect(try query(copy, "SELECT active FROM memory_items WHERE kind = 'example'") == ["0"])
+    }
+
+    /// The journal files need not arrive by month: once everything is loaded, the time decides.
+    @Test func decisionsCountInTheOrderTheyWereMade() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let mail = try identity("Vergessen", in: origin)  // the newest: loaded first
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        _ = try await load(from: origin, to: copy, limit: 1)
+        for (month, event) in [("2023-12", JournalEvent.trash(.untrashed, identity: mail, time: 1_703_000_000)),
+                               ("2023-11", JournalEvent.trash(.trashed, identity: mail, time: 1_700_000_000))] {
+            try await copy.appendCopied(try JSONEncoder().encode(event) + Data([0x0A]), to: "_archive/\(month).jsonl", at: 0)
+        }
+        while try await load(from: origin, to: copy, limit: 5) > 0 {}
+        #expect(try query(copy, "SELECT trashed IS NULL FROM messages WHERE identity = '\(mail)'") == ["1"])
+    }
+
+    @Test func twoMailsWithOneMessageIDStayApart() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let second = try identity("Zwilling zwei", in: origin)
+        #expect(try second.hasPrefix(identity("Zwilling eins", in: origin) + "|"))  // the server tells them apart by their order
+        _ = try await origin.trash([second])
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        #expect(try query(copy, "SELECT subject FROM messages WHERE trashed IS NOT NULL ORDER BY subject") == ["Im Papierkorb", "Zwilling zwei"])
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    @Test func aMailPurgedBeforeItWasLoadedIsSkipped() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let victim = try identity("Im Papierkorb", in: origin), gone = try sha("Im Papierkorb", in: origin)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        #expect(try await copy.nextCopyItems(limit: 1_000).contains { $0.shas.contains(gone) })
+        #expect(try await origin.purge([victim]).messages == 1)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)  // now the server deletes it
+        #expect(try await !copy.nextCopyItems(limit: 1_000).contains { $0.shas.contains(gone) })
+        while try await load(from: origin, to: copy, limit: 5) > 0 {}
+        #expect(try await copy.copyCounts() == (waiting: 0, missing: 0))
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    @Test func aPurgeRemovesTheFileHereToo() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let victim = try identity("Im Papierkorb", in: origin), gone = try sha("Im Papierkorb", in: origin)
+        let waiting = try sha("Abgelegt", in: origin), alsoWaiting = try identity("Abgelegt", in: origin)
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        #expect(copy.layout.blobs.contains(gone))
+        _ = try await origin.purge([victim])
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        #expect(!copy.layout.blobs.contains(gone))
+        #expect(copy.layout.blobs.contains(waiting))
+        // a crash between index and file
+        try Data("rest".utf8).write(to: copy.layout.blobs.url(for: gone))
+        try await copy.prepareCopy()
+        #expect(!copy.layout.blobs.contains(gone) && copy.layout.blobs.contains(waiting))
+        // loaded, but its item still waits
+        try await copy.resetCopy(settingJournalAsideAs: nil)
+        _ = try await origin.trash([alsoWaiting])
+        _ = try await origin.purge([alsoWaiting])
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        #expect(!copy.layout.blobs.contains(waiting))
+    }
+
+    @Test func aMissingMailWaitsAndComesWithTheNextTry() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let lost = try sha("Abgelegt", in: origin)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        while try await load(from: origin, to: copy, limit: 4, undelivered: [lost]) > 0 {}
+        #expect(try await copy.copyCounts() == (waiting: 0, missing: 1))
+        #expect(try query(copy, "SELECT 1 FROM messages WHERE subject = 'Abgelegt'").isEmpty)
+        #expect(try await copy.nextCopyItems(limit: 1_000).isEmpty)
+        // news about the same mail do not bring it back either
+        #expect(try await origin.markPresent(account: "privat", mailbox: "INBOX", uidValidity: 1, uids: [10]) == 1)
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        try await copy.retryMissing()
+        #expect(try await copy.copyCounts() == (waiting: 1, missing: 0))
+        while try await load(from: origin, to: copy, limit: 4) > 0 {}
+        #expect(try await copy.copyCounts() == (waiting: 0, missing: 0))
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    @Test func aCrashBetweenFileAndIndexIsMadeGood() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let name = try #require(try journalBytes(copy).keys.first { $0.hasPrefix("privat/") })
+        let known = try #require(try await copy.copiedFiles()[name])
+        let file = copy.layout.journalURL.appending(path: name)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("{\"k\":\"seen\"".utf8))
+        try handle.close()
+        // a file nobody knows is what a crash in its first piece leaves
+        try Data("{".utf8).write(to: copy.layout.journalURL.appending(path: "privat/2001-01.jsonl"))
+        try await copy.prepareCopy()
+        #expect(try await copy.copiedFiles()[name] == known)
+        #expect(try journalBytes(copy) == journalBytes(origin))
+        _ = try await origin.ingest(sampleMessage(id: "<mail-new@example.org>", subject: "Neu"), at: at("privat", "INBOX", uid: 90, day: 90))
+        let all = try Data(contentsOf: origin.layout.journalURL.appending(path: name))
+        try await copy.appendCopied(all.dropFirst(Int(known.size)), to: name, at: known.size)
+        #expect(try await copy.copiedFiles()[name] == CopiedFile(size: Int64(all.count), sha256: sha256Hex(all)))
+        while try await load(from: origin, to: copy, limit: 5) > 0 {}
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    /// The other way round: the index knows more than the files have (a crash while the journal is
+    /// set aside, a folder partly restored). Only the journal can say what is true.
+    @Test func aJournalShorterThanKnownIsReadAnew() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let name = try #require(try journalBytes(copy).keys.first { $0.hasPrefix("privat/") })
+        let file = copy.layout.journalURL.appending(path: name)
+        let full = try Data(contentsOf: file)
+        try full.dropLast(200).write(to: file)  // in the middle of a line
+        try await copy.prepareCopy()
+        let kept = try #require(try await copy.copiedFiles()[name])
+        #expect(kept.size < full.count && kept.sha256 == sha256Hex(full.prefix(Int(kept.size))))
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        #expect(try facts(copy) == facts(origin))
+        #expect(try journalBytes(copy) == journalBytes(origin))
+    }
+
+    /// What a crash leaves after the old journal was set aside and before the index was emptied.
+    @Test func aCrashWhileTheJournalIsSetAsideLosesNothing() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let journal = try journalBytes(copy), aside = copy.layout.root.appending(path: "journal-20261229")
+        try FileManager.default.moveItem(at: copy.layout.journalURL, to: aside)
+        try await copy.prepareCopy()
+        #expect(try files(aside) == journal)
+        #expect(try await copy.copiedFiles().isEmpty)
+        #expect(try facts(copy)["messages"] == [])
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    @Test(arguments: ["../x/2026-12.jsonl", "a/b/2026-12.jsonl", "a/x.jsonl", ".a/2026-12.jsonl", "a/2026-13.jsonl"])
+    func aFileNameFromTheServerIsNoPath(name: String) async throws {
+        let copy = try await emptyCopy()
+        let outside = copy.layout.root.deletingLastPathComponent()
+        let before = try FileManager.default.subpathsOfDirectory(atPath: outside.path).sorted()
+        await #expect(throws: ArchiveError.self) { try await copy.appendCopied(line, to: name, at: 0) }
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: outside.path).sorted() == before)
+        #expect(try await copy.copiedFiles().isEmpty)
+    }
+
+    @Test func halfALineIsRefused() async throws {
+        let copy = try await emptyCopy()
+        await #expect(throws: ArchiveError.self) { try await copy.appendCopied(line.dropLast(), to: "a/2026-12.jsonl", at: 0) }
+        await #expect(throws: ArchiveError.self) { try await copy.appendCopied(line, to: "a/2026-12.jsonl", at: 5) }  // nor a gap
+        #expect(try journalBytes(copy).isEmpty)
+        #expect(try await copy.copiedFiles().isEmpty)
+        try await copy.appendCopied(line, to: "a/2026-12.jsonl", at: 0)
+        await #expect(throws: ArchiveError.self) { try await copy.appendCopied(line, to: "a/2026-12.jsonl", at: 0) }  // nor twice
+        #expect(try journalBytes(copy) == ["a/2026-12.jsonl": line])
+    }
+
+    @Test func aDamagedMailIsLoadedAgain() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let before = try facts(copy)
+        let damaged = try sha("In beiden Konten", in: origin), whole = try sha("Abgelegt", in: origin)
+        try Data("x".utf8).write(to: copy.layout.blobs.url(for: damaged))
+        #expect(try await copy.verifyBlobs() == [damaged])
+        try await copy.reloadCopied([damaged, whole])  // a mail that is in order is left alone
+        #expect(!copy.layout.blobs.contains(damaged) && copy.layout.blobs.contains(whole))
+        #expect(try await copy.nextCopyItems(limit: 10).map(\.shas) == [[damaged]])
+        #expect(try facts(copy) == before)
+        #expect(try await load(from: origin, to: copy, limit: 10) == 1)
+        #expect(try await copy.copyCounts() == (waiting: 0, missing: 0))
+        #expect(try facts(copy) == before)
+        #expect(try await copy.verifyBlobs().isEmpty)
+    }
+
+    /// Damaged after it was loaded, before it was applied: its text must not get into the index,
+    /// and its presence must not keep it from being loaded again.
+    @Test func aMailDamagedWhileItWaitsIsNotApplied() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let damaged = try sha("Abgelegt", in: origin)
+        try Data("x".utf8).write(to: copy.layout.blobs.url(for: damaged))
+        try await copy.resetCopy(settingJournalAsideAs: nil)
+        let items = try await copy.nextCopyItems(limit: 1_000)
+        try await copy.applyCopied(items, identities: [:], missing: [])
+        #expect(!copy.layout.blobs.contains(damaged))
+        #expect(try await copy.nextCopyItems(limit: 1_000).map(\.shas) == [[damaged]])
+        while try await load(from: origin, to: copy, limit: 5) > 0 {}
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    @Test func resetKeepsTheOldJournalAndTheMails() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        let journal = try journalBytes(copy), mails = try files(copy.layout.blobsURL)
+        let reader = try ArchiveReader(layout: copy.layout)
+        #expect(try reader.accounts().count == 2)
+        await #expect(throws: ArchiveError.self) { try await copy.resetCopy(settingJournalAsideAs: "../journal-x") }
+        await #expect(throws: ArchiveError.self) { try await copy.resetCopy(settingJournalAsideAs: "blobs") }
+        try await copy.resetCopy(settingJournalAsideAs: "journal-20261229")
+        #expect(try files(copy.layout.root.appending(path: "journal-20261229")) == journal)
+        #expect(try files(copy.layout.blobsURL) == mails)
+        #expect(try journalBytes(copy).isEmpty)
+        #expect(try await copy.copiedFiles().isEmpty)
+        #expect(try await copy.copyCounts() == (waiting: 0, missing: 0))
+        #expect(try reader.accounts().isEmpty)  // opened before the reset, still valid
+        await #expect(throws: ArchiveError.self) { try await copy.resetCopy(settingJournalAsideAs: "journal-20261229") }
+        try await copyAll(from: origin, to: copy, chunk: 1_000)
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    /// Guessed, it could join two different mails.
+    @Test func withoutAnIdentityNothingIsApplied() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        let items = try await copy.nextCopyItems(limit: 1_000), before = try facts(copy)
+        var identities: [String: String] = [:]
+        for sha in Set(items.flatMap(\.shas)) {
+            try copy.layout.blobs.put(try origin.layout.blobs.read(sha))
+            identities[sha] = try serverIdentity(sha, origin)
+        }
+        identities[try sha("Abgelegt", in: origin)] = nil
+        await #expect(throws: ArchiveError.self) { try await copy.applyCopied(items, identities: identities, missing: []) }
+        #expect(try facts(copy) == before)
+        #expect(try await copy.copyCounts().waiting == items.count)
+    }
+
+    /// Between asking and applying, the location got other bytes: they are asked for next time.
+    @Test func whatArrivedMeanwhileIsNotSkipped() async throws {
+        let origin = try await origin(), copy = try await emptyCopy()
+        let file = LocationInfo(account: "import", mailbox: "Alt", providerID: "f1")
+        _ = try await origin.ingest(sampleMessage(id: "<mail-f1@example.org>", subject: "Fassung eins"), at: file)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        let items = try await copy.nextCopyItems(limit: 1_000)
+        _ = try await origin.ingest(sampleMessage(id: "<mail-f2@example.org>", subject: "Fassung zwei"), at: file)
+        try await copyJournal(from: origin, to: copy, chunk: 1_000)
+        try await deliver(items, from: origin, to: copy)
+        let both = [try sha("Fassung eins", in: origin), try sha("Fassung zwei", in: origin)]
+        #expect(try await copy.nextCopyItems(limit: 1_000).map(\.shas) == [both])
+        while try await load(from: origin, to: copy, limit: 5) > 0 {}
+        #expect(try facts(copy) == facts(origin))
+    }
+
+    @Test func anOrdinaryArchiveTakesNothingFromAServer() async throws {
+        let w = try await origin()
+        let journal = try journalBytes(w), before = try facts(w)
+        func refused(_ what: String, _ body: () async throws -> Void) async {
+            do { try await body(); Issue.record("\(what) was accepted") } catch ArchiveError.invalid {} catch { Issue.record("\(what): \(error)") }
+        }
+        await refused("prepareCopy") { try await w.prepareCopy() }
+        await refused("copiedFiles") { _ = try await w.copiedFiles() }
+        await refused("appendCopied") { try await w.appendCopied(line, to: "a/2026-12.jsonl", at: 0) }
+        await refused("nextCopyItems") { _ = try await w.nextCopyItems(limit: 1) }
+        await refused("applyCopied") { try await w.applyCopied([], identities: [:], missing: []) }
+        await refused("copyCounts") { _ = try await w.copyCounts() }
+        await refused("retryMissing") { try await w.retryMissing() }
+        await refused("setMailboxRoles") { try await w.setMailboxRoles([:]) }
+        await refused("resetCopy") { try await w.resetCopy(settingJournalAsideAs: nil) }
+        await refused("reloadCopied") { try await w.reloadCopied([]) }
+        #expect(try facts(w) == before && journalBytes(w) == journal)
+        #expect(try query(w, "SELECT name FROM sqlite_master WHERE name LIKE 'copy_%'").isEmpty)
+    }
+
+    // MARK: The server's archive
+
+    private let line = Data(#"{"a":"a","ak":"imap","an":"a","k":"account","t":1}"#.utf8) + Data([0x0A])
+
+    private func at(_ account: String, _ mailbox: String, uid: UInt32, day: Double, flags: [String] = []) -> LocationInfo {
+        LocationInfo(account: account, mailbox: mailbox, uidValidity: 1, uid: uid,
+                     internalDate: Date(timeIntervalSince1970: 1_700_000_000 + day * 86_400), flags: flags)
+    }
+
+    /// Twelve mails in two accounts, with everything that can happen to one.
+    private func origin() async throws -> ArchiveWriter {
+        let w = try ArchiveWriter(layout: try ArchiveLayout.open(at: tempDir().appending(path: "origin"), create: true))
+        try await w.register(AccountInfo(id: "privat", kind: "imap", name: "Privat"))
+        try await w.register(AccountInfo(id: "arbeit", kind: "imap", name: "Arbeit"))
+        func mail(_ id: String, _ subject: String) -> Data { sampleMessage(id: "<mail-\(id)@example.org>", subject: subject, from: "\(id)@example.org") }
+        func add(_ data: Data, _ places: LocationInfo...) async throws {
+            for place in places { _ = try await w.ingest(data, at: place) }
+        }
+        try await add(mail("1", "In beiden Konten"), at("privat", "INBOX", uid: 1, day: 1), at("arbeit", "INBOX", uid: 1, day: 2))
+        try await add(mail("twin", "Zwilling eins"), LocationInfo(account: "privat", mailbox: "Alt", providerID: "p1", internalDate: Date(timeIntervalSince1970: 1_700_000_000)))
+        try await add(mail("twin", "Zwilling zwei"), LocationInfo(account: "privat", mailbox: "Alt", providerID: "p2", internalDate: Date(timeIntervalSince1970: 1_700_500_000)))
+        try await add(mail("4", "In zwei Ordnern"), at("privat", "INBOX", uid: 4, day: 4), at("privat", "Rechnungen", uid: 4, day: 4))
+        try await add(mail("5", "Gelesen"), at("arbeit", "INBOX", uid: 5, day: 5))
+        try await add(mail("6", "Im Papierkorb"), at("privat", "INBOX", uid: 5, day: 6))
+        try await add(mail("7", "Zurückgeholt"), at("privat", "INBOX", uid: 7, day: 7))
+        try await add(mail("8", "Gelöscht"), at("privat", "INBOX", uid: 8, day: 8))
+        try await add(mail("9", "Eingeordnet"), at("privat", "INBOX", uid: 6, day: 9, flags: ["\\Seen"]))
+        try await add(mail("10", "Abgelegt"), at("privat", "INBOX", uid: 10, day: 10))
+        try await add(mail("11", "Kein Spam"), at("arbeit", "Junk", uid: 11, day: 11))
+        try await add(mail("12", "Vergessen"), at("privat", "INBOX", uid: 11, day: 12))
+
+        _ = try await w.markGone(account: "privat", mailbox: "Rechnungen", uidValidity: 1, uids: [4])
+        _ = try await w.updateFlags(account: "arbeit", mailbox: "INBOX", uidValidity: 1, [RemoteFlags(uid: 5, flags: ["\\Seen", "\\Flagged"])])
+        _ = try await w.markGone(account: "privat", mailbox: "INBOX", uidValidity: 1, uids: [5, 7, 8, 10])
+        let deleted = try identity("Gelöscht", in: w), back = try identity("Zurückgeholt", in: w)
+        #expect(try await w.trash([try identity("Im Papierkorb", in: w), back, deleted]) == 3)
+        #expect(try await w.untrash([back]) == 1)
+        #expect(try await w.purge([deleted]).messages == 1)
+        try await w.setUserClassification(identity: try identity("Eingeordnet", in: w), category: .newsletter)
+        try await w.confirmNotSpam(identity: try identity("Kein Spam", in: w))
+        #expect(try await w.place(identities: [try identity("Abgelegt", in: w)], mailbox: "Steuer 2026") == 1)
+        try await w.saveNote(kind: .preference, text: "Steuerberater ist wichtig")
+        let forgotten = try identity("Vergessen", in: w)
+        try await w.setUserClassification(identity: forgotten, category: .spam)
+        try await w.forgetMemory(["ex:" + forgotten])
+        try await w.setMailboxRoles(account: "arbeit", [RemoteMailbox(name: "Junk", specialUse: [.junk])])
+        return w
+    }
+
+    // MARK: What the sync will do
+
+    private func emptyCopy() async throws -> ArchiveWriter {
+        let marker = CopyMarker(server: "http://mail.example.ziti:8731", person: "jan", created: Date(timeIntervalSince1970: 1_800_000_000))
+        let copy = try ArchiveWriter(layout: try ArchiveLayout.createCopy(at: tempDir().appending(path: "copy"), marker: marker))
+        try await copy.prepareCopy()
+        return copy
+    }
+
+    private func copyAll(from origin: ArchiveWriter, to copy: ArchiveWriter, chunk: Int) async throws {
+        try await copyJournal(from: origin, to: copy, chunk: chunk)
+        while try await load(from: origin, to: copy, limit: chunk) > 0 {}
+    }
+
+    /// What the copy does not have yet, `chunk` lines at a time; the archive-wide events first.
+    private func copyJournal(from origin: ArchiveWriter, to copy: ArchiveWriter, chunk: Int) async throws {
+        let known = try await copy.copiedFiles()
+        for (name, data) in try journalBytes(origin).sorted(by: { ($0.key.hasPrefix("_") ? 0 : 1, $0.key) < ($1.key.hasPrefix("_") ? 0 : 1, $1.key) }) {
+            var offset = known[name]?.size ?? 0
+            let lines = data.dropFirst(Int(offset)).split(separator: 0x0A).map { Data($0) + Data([0x0A]) }
+            for start in stride(from: 0, to: lines.count, by: chunk) {
+                let piece = Data(lines[start..<min(start + chunk, lines.count)].joined())
+                try await copy.appendCopied(piece, to: name, at: offset)
+                offset += Int64(piece.count)
+            }
+        }
+        let roles = try query(origin, "SELECT account_id || '|' || mailbox || '|' || roles FROM mailbox_roles").map { $0.components(separatedBy: "|") }
+        try await copy.setMailboxRoles(Dictionary(grouping: roles, by: { $0[0] }).mapValues { boxes in
+            Dictionary(uniqueKeysWithValues: boxes.map { ($0[1], $0[2].split(separator: " ").map(String.init)) })
+        })
+    }
+
+    /// One step of the queue; returns how many items it was.
+    private func load(from origin: ArchiveWriter, to copy: ArchiveWriter, limit: Int, undelivered: Set<String> = []) async throws -> Int {
+        let items = try await copy.nextCopyItems(limit: limit)
+        try await deliver(items, from: origin, to: copy, undelivered: undelivered)
+        return items.count
+    }
+
+    private func deliver(_ items: [CopyItem], from origin: ArchiveWriter, to copy: ArchiveWriter, undelivered: Set<String> = []) async throws {
+        var identities: [String: String] = [:], missing: Set<String> = []
+        for sha in Set(items.flatMap(\.shas)) {
+            guard !undelivered.contains(sha), let identity = try serverIdentity(sha, origin), let data = try? origin.layout.blobs.read(sha) else {
+                missing.insert(sha)
+                continue
+            }
+            try copy.layout.blobs.put(data)
+            identities[sha] = identity
+        }
+        try await copy.applyCopied(items, identities: identities, missing: missing)
+    }
+
+    /// Without a server: everything needed is in the copy.
+    private func drain(_ copy: ArchiveWriter) async throws {
+        while case let items = try await copy.nextCopyItems(limit: 5), !items.isEmpty {
+            try await copy.applyCopied(items, identities: [:], missing: [])
+        }
+    }
+
+    // MARK: Looking inside
+
+    private func query(_ w: ArchiveWriter, _ sql: String) throws -> [String] {
+        try Database(path: w.layout.indexURL.path, readOnly: true).query(sql) { $0.text(0) ?? "" }
+    }
+
+    private func identity(_ subject: String, in w: ArchiveWriter) throws -> String {
+        try #require(try query(w, "SELECT identity FROM messages WHERE subject = '\(subject)'").first)
+    }
+
+    private func sha(_ subject: String, in w: ArchiveWriter) throws -> String {
+        try #require(try query(w, "SELECT primary_blob FROM messages WHERE subject = '\(subject)'").first)
+    }
+
+    private func serverIdentity(_ sha: String, _ w: ArchiveWriter) throws -> String? {
+        try query(w, "SELECT m.identity FROM message_blobs b JOIN messages m ON m.id = b.message_id WHERE b.sha256 = '\(sha)'").first
+    }
+
+    private func journalBytes(_ w: ArchiveWriter) throws -> [String: Data] { try files(w.layout.journalURL) }
+
+    private func files(_ dir: URL) throws -> [String: Data] {
+        var out: [String: Data] = [:]
+        for name in try FileManager.default.subpathsOfDirectory(atPath: dir.path) {
+            var isDirectory: ObjCBool = false
+            let url = dir.appending(path: name)
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue { out[name] = try Data(contentsOf: url) }
+        }
+        return out
+    }
+}
