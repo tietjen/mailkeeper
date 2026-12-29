@@ -17,22 +17,12 @@ public struct AdminClient: Sendable {
     }
 
     /// `http://host:port`, nothing behind it.
-    public let base: URL
-    private let token: String
-    private let session: URLSession
+    public var base: URL { line.base }
+    private let line: ServerLine
 
     public init?(address: URL, token: String) {
-        guard let base = Self.base(address), !token.isEmpty, token.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
-        self.base = base
-        self.token = token
-        let settings = URLSessionConfiguration.ephemeral
-        settings.urlCache = nil
-        settings.httpCookieStorage = nil
-        settings.httpShouldSetCookies = false
-        // Over http (….ziti, this Mac) a system proxy would read the token and the passwords.
-        if base.scheme == "http" { settings.connectionProxyDictionary = [:] }
-        settings.timeoutIntervalForRequest = 60  // a folder list or a preview takes a while
-        session = URLSession(configuration: settings, delegate: PaperlessClient.NoRedirects(), delegateQueue: nil)
+        guard let line = ServerLine(address: address, token: token, idle: 60) else { return nil }  // a folder list or a preview takes a while
+        self.line = line
     }
 
     /// The address without anything that is not host and port; nil if there is something else in it.
@@ -46,8 +36,7 @@ public struct AdminClient: Sendable {
         return clean.url
     }
 
-    /// A session keeps its delegate until it is told to stop.
-    public func close() { session.finishTasksAndInvalidate() }
+    public func close() { line.close() }
 
     // MARK: Calls
 
@@ -120,27 +109,67 @@ public struct AdminClient: Sendable {
     }
 
     private func send<Answer: Decodable>(_ method: String, _ path: String, data: Data?, revision: String?) async throws -> Answer {
-        var request = URLRequest(url: URL(string: base.absoluteString + path)!)
-        request.httpMethod = method
-        request.httpBody = data
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if data != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if let revision { request.setValue(revision, forHTTPHeaderField: "If-Match") }
-        let answer: Data, response: URLResponse
-        do { (answer, response) = try await session.data(for: request) } catch let error as URLError {
-            if error.code == .cancelled { throw CancellationError() }
-            throw Failure.unreachable(error.localizedDescription)
-        }
-        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw Failure.notTheAPI }
-        guard (200..<300).contains(status) else {
-            guard let refusal = try? JSONDecoder().decode(Refusal.self, from: answer) else { throw Failure.notTheAPI }
-            throw Failure.refused(status: status, code: refusal.error.code, message: refusal.error.message)
-        }
+        let (answer, _) = try await line.send(method, path, data: data, headers: revision.map { ["If-Match": $0] } ?? [:])
         do { return try ServerStatus.decoder.decode(Answer.self, from: answer) } catch { throw Failure.notTheAPI }
     }
 }
 
 private struct DeviceList: Decodable { var devices: [Device.Info] }
+
+/// The way to a server, for its two APIs (`AdminClient`, `ArchiveClient`): the token goes to one
+/// address and nowhere else.
+struct ServerLine: Sendable {
+    let base: URL
+    private let token: String
+    private let session: URLSession
+
+    /// `idle`: seconds without a single byte after which the other end counts as gone. An answer
+    /// that keeps coming may take longer.
+    init?(address: URL, token: String, idle: TimeInterval) {
+        guard let base = AdminClient.base(address), !token.isEmpty, token.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
+        self.base = base
+        self.token = token
+        session = URLSession(configuration: Self.settings(scheme: base.scheme, idle: idle), delegate: PaperlessClient.NoRedirects(), delegateQueue: nil)
+    }
+
+    static func settings(scheme: String?, idle: TimeInterval) -> URLSessionConfiguration {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.urlCache = nil
+        settings.httpCookieStorage = nil
+        settings.httpShouldSetCookies = false
+        // Over http (….ziti, this Mac) a system proxy would read the token, the passwords and the mails.
+        if scheme == "http" { settings.connectionProxyDictionary = [:] }
+        settings.timeoutIntervalForRequest = idle
+        return settings
+    }
+
+    /// A session keeps its delegate until it is told to stop.
+    func close() { session.finishTasksAndInvalidate() }
+
+    /// The answer to a call that went well; everything else is an `AdminClient.Failure`.
+    /// `signed`: with the token.
+    func send(_ method: String, _ path: String, data: Data? = nil, headers: [String: String] = [:],
+              signed: Bool = true) async throws -> (data: Data, response: HTTPURLResponse) {
+        guard let url = URL(string: base.absoluteString + path) else { throw AdminClient.Failure.notTheAPI }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = data
+        if signed { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if data != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let answer: Data, response: URLResponse
+        do { (answer, response) = try await session.data(for: request) } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw AdminClient.Failure.unreachable(error.localizedDescription)
+        }
+        guard let response = response as? HTTPURLResponse else { throw AdminClient.Failure.notTheAPI }
+        guard (200..<300).contains(response.statusCode) else {
+            guard let refusal = try? JSONDecoder().decode(Refusal.self, from: answer) else { throw AdminClient.Failure.notTheAPI }
+            throw AdminClient.Failure.refused(status: response.statusCode, code: refusal.error.code, message: refusal.error.message)
+        }
+        return (answer, response)
+    }
+}
 
 private struct Refusal: Decodable {
     struct Body: Decodable { var code: String, message: String }

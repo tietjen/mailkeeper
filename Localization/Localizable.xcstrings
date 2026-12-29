@@ -3794,6 +3794,16 @@
         }
       }
     },
+    "Das Archiv auf dem Server passt auch nach einem neuen Anfang nicht zur Kopie. Der nächste Abgleich versucht es wieder.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The archive on the server does not match the copy even after starting over. The next sync will try again."
+          }
+        }
+      }
+    },
     "Das Archiv ist nicht geöffnet – seine Konten erscheinen, sobald es wieder erreichbar ist.": {
       "localizations": {
         "en": {
@@ -4316,6 +4326,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "The reader"
+          }
+        }
+      }
+    },
+    "Der MailKeeper-Server ist neuer als diese App. Bitte MailKeeper aktualisieren; die Kopie bleibt lesbar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The MailKeeper server is newer than this app. Please update MailKeeper; the copy stays readable."
+          }
+        }
+      }
+    },
+    "Der MailKeeper-Server ist älter als diese App. Bitte den Server aktualisieren; die Kopie bleibt lesbar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The MailKeeper server is older than this app. Please update the server; the copy stays readable."
           }
         }
       }
@@ -5058,6 +5088,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This view no longer exists."
+          }
+        }
+      }
+    },
+    "Diese Kopie gehört zum Archiv einer anderen Person. Es wurde nichts geladen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy belongs to another person's archive. Nothing was loaded."
           }
         }
       }
@@ -6215,6 +6255,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "There is no Google sign-in in the keychain for the account “%@” – please sign in again"
+          }
+        }
+      }
+    },
+    "Für die Kopie ist zu wenig Platz: Nötig sind %@, frei sind %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Für die Kopie ist zu wenig Platz: Nötig sind %1$@, frei sind %2$@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is not enough space for the copy: %@ are needed, %@ are free."
           }
         }
       }

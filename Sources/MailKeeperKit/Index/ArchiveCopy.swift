@@ -53,6 +53,7 @@ extension ArchiveWriter {
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS copy_decisions_identity ON copy_decisions(identity, time);
         CREATE TABLE IF NOT EXISTS copy_identities(sha256 TEXT PRIMARY KEY, identity TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS copy_aside(name TEXT PRIMARY KEY) WITHOUT ROWID;  -- journals set aside, until the person was told
         """
 
     private func requireCopy() throws {
@@ -192,6 +193,26 @@ extension ArchiveWriter {
             .filter { seen.insert($0).inserted }
     }
 
+    /// What needs no question to the server: files whose message is known, and files in the index.
+    public func knownFiles(among shas: [String]) throws -> (identified: Set<String>, indexed: Set<String>) {
+        try requireCopy()
+        let among = { [db] (table: String) in
+            Set(try shas.filter { try db.queryOne("SELECT 1 FROM \(table) WHERE sha256 = ? LIMIT 1", [.text($0)]) { _ in true } != nil })
+        }
+        return (try among("copy_identities"), try among("message_blobs"))
+    }
+
+    /// Stores a mail as the server sent it. False: these are not the bytes its name stands for.
+    /// Outside the actor, several at a time: most of it is waiting for the disk.
+    public nonisolated func storeCopied(_ data: Data, as sha: String) throws -> Bool {
+        guard isCopy else { throw ArchiveError.invalid(String(localized: "Dieses Archiv ist keine Kopie eines Server-Archivs.")) }
+        guard sha256Hex(data) == sha else { return false }
+        // `put` keeps what is there, and that may be the damaged file this one is to replace.
+        if blobs.contains(sha), (try? blobs.verify(sha)) != true { unlink(blobs.url(for: sha).path) }
+        try blobs.put(data)
+        return true
+    }
+
     /// Takes in items whose files are in the blob store. `identities`: which message a file is, as
     /// the server says. A file the server said nothing about, now or before, stops the whole
     /// batch: guessed, two different mails could become one. `missing`: files the server could not
@@ -276,6 +297,19 @@ extension ArchiveWriter {
         return (try count(false), try count(true))
     }
 
+    /// The same in mail files: one mail can wait at several places, and news about a mail that is here
+    /// (a flag) wait for none. `missing` does not count files that are here.
+    public func copyFileCounts() throws -> (here: Int, waiting: Int, missing: Int) {
+        try requireCopy()
+        let here = try db.queryOne("SELECT count(DISTINCT sha256) FROM message_blobs") { $0.int(0) } ?? 0
+        let waiting = try db.queryOne("""
+            SELECT count(DISTINCT sha256) FROM copy_queue
+            WHERE sha256 IS NOT NULL AND missing = 0 AND sha256 NOT IN (SELECT sha256 FROM message_blobs)
+            """) { $0.int(0) } ?? 0
+        let missing = try db.query("SELECT DISTINCT sha256 FROM copy_queue WHERE sha256 IS NOT NULL AND missing = 1") { $0.text(0) ?? "" }
+        return (Int(here), Int(waiting), missing.filter { !blobs.contains($0) }.count)
+    }
+
     public func retryMissing() throws {
         try requireCopy()
         try db.run("UPDATE copy_queue SET missing = 0 WHERE missing = 1")
@@ -307,6 +341,7 @@ extension ArchiveWriter {
         guard name.hasPrefix("journal-"), Journal.safeComponent(name) == name, !FileManager.default.fileExists(atPath: aside.path) else {
             throw ArchiveError.io("journal folder name", path: aside.path)
         }
+        try db.run("INSERT OR IGNORE INTO copy_aside(name) VALUES (?)", [.text(name)])  // before: a crash must not hide it
         // The folder first: after a crash in between, `prepareCopy` finds files that are too short
         // and starts over. The other way round it would cut the journal that is to be kept.
         guard rename(layout.journalURL.path, aside.path) == 0 else {
@@ -315,6 +350,38 @@ extension ArchiveWriter {
         try makePrivateDirectory(layout.journalURL)
         fsyncDirectory(layout.root)
         try db.transaction { try emptyIndex() }
+    }
+
+    /// The journals set aside since `forgetSetAside`, and how many mails are here only because of them:
+    /// the server's journal, once it is here completely, neither has them nor says they were deleted.
+    public func setAside() throws -> (names: [String], onlyHere: Int) {
+        try requireCopy()
+        let names = try db.query("SELECT name FROM copy_aside ORDER BY name") { $0.text(0) ?? "" }
+            .filter { FileManager.default.fileExists(atPath: layout.root.appending(path: $0).path) }
+        let decoder = JSONDecoder()
+        var old: Set<String> = []
+        for folder in names.map({ layout.root.appending(path: $0) }) {
+            for file in Self.journalFiles(in: folder) {
+                for line in try readFile(folder.appending(path: file).path).split(separator: 0x0A) {
+                    guard let event = try? decoder.decode(JournalEvent.self, from: Data(line)), event.kind == .seen, let sha = event.sha256,
+                          BlobStore.isValidSHA(sha) else { continue }
+                    old.insert(sha)
+                }
+            }
+        }
+        let onlyHere = try old.filter { sha in
+            // Never loaded, or deleted for good back then: not here either.
+            guard blobs.contains(sha), try !isTombstoned("sha:" + sha) else { return false }
+            return try db.queryOne("SELECT 1 FROM copy_queue WHERE sha256 = ?1 UNION ALL SELECT 1 FROM message_blobs WHERE sha256 = ?1 LIMIT 1",
+                                   [.text(sha)]) { _ in true } == nil
+        }
+        return (names, onlyHere.count)
+    }
+
+    /// The person was told. The folders stay.
+    public func forgetSetAside() throws {
+        try requireCopy()
+        try db.run("DELETE FROM copy_aside")
     }
 
     /// Mails whose files are damaged or gone (`verifyBlobs`): deletes the files and queues them to
@@ -354,7 +421,7 @@ extension ArchiveWriter {
         try removeUnreferencedBlobs(purged)
     }
 
-    /// Every table but what the journal does not hold: the identities and the mailbox roles. In
+    /// Every table but what the journal does not hold: identities, mailbox roles, journals set aside. In
     /// the same file, so readers stay open.
     private func emptyIndex() throws {
         try db.execute("PRAGMA defer_foreign_keys=ON")  // until the commit
@@ -364,7 +431,7 @@ extension ArchiveWriter {
         let search = tables.filter(\.isSearch).map(\.name)
         for name in search { try db.execute("INSERT INTO \(name)(\(name)) VALUES('delete-all')") }
         for (name, isSearch) in tables where !isSearch && !search.contains(where: { name.hasPrefix($0 + "_") })
-            && !["copy_identities", "mailbox_roles"].contains(name) {
+            && !["copy_identities", "copy_aside", "mailbox_roles"].contains(name) {
             try db.execute("DELETE FROM \(name)")
         }
     }
@@ -388,8 +455,10 @@ extension ArchiveWriter {
         return known.contains { Self.fileSize(layout.journalURL.appending(path: $0.key)) ?? 0 < $0.value.size }
     }
 
-    private func journalFiles() -> [String] {
-        ((try? FileManager.default.subpathsOfDirectory(atPath: layout.journalURL.path)) ?? []).filter(Self.isJournalFile).sorted()
+    private func journalFiles() -> [String] { Self.journalFiles(in: layout.journalURL) }
+
+    private static func journalFiles(in folder: URL) -> [String] {
+        ((try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? []).filter(isJournalFile).sorted()
     }
 
     /// `<folder>/<yyyy-mm>.jsonl` as `Journal` writes it. The name comes from the server and
