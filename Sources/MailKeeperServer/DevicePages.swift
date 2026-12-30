@@ -22,7 +22,7 @@ import MailKeeperKit
 public struct DevicePages: Sendable {
     enum Action: String { case approve, deny, revoke }
 
-    /// The largest body there is: a code or an id, and a token.
+    /// The largest body there is: a code or an id, a token and the tick.
     public static let maxForm = 4 << 10
 
     /// An answer other than the page asked for. `reason` is for the log.

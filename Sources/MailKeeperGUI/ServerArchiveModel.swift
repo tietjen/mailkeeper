@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MailKeeperKit
 import MailKeeperServer
 import Observation
@@ -34,6 +34,8 @@ final class ServerArchiveModel {
 
     struct Pace: Sendable {
         var ask: Duration = .seconds(3)
+        /// How long the question whose archive it is stays open.
+        var answer: Duration = .seconds(600)
         var pass: Duration = .seconds(60)
         var fetch: Duration = .seconds(5)
         var fetchAtMost: Duration = .seconds(120)
@@ -562,9 +564,13 @@ final class ServerArchiveModel {
     private func agree(to person: String) async throws {
         let (answers, agreement) = AsyncStream.makeStream(of: Void.self)
         (approvedBy, self.agreement) = (person, agreement)
-        defer { (approvedBy, self.agreement) = (nil, nil) }
-        for await _ in answers { return }
-        throw CancellationError()  // the stream ends only with the task
+        // Not for ever: until the answer this Mac holds an access to what may be someone else's mails.
+        let end = Task { try await Task.sleep(for: pace.answer); agreement.finish() }
+        defer { end.cancel(); (approvedBy, self.agreement) = (nil, nil) }
+        NSApp?.requestUserAttention(.informationalRequest)  // the person is still in the browser
+        for await _ in answers { return try Task.checkCancellation() }
+        try Task.checkCancellation()
+        throw Problem(String(localized: "Auf die Frage, ob MailKeeper das Archiv laden soll, kam zehn Minuten lang keine Antwort. Verbinde dich noch einmal, wenn du es laden willst."))
     }
 
     private func begin(_ work: @escaping @MainActor (ServerArchiveModel) async throws -> Void) {
@@ -584,8 +590,9 @@ final class ServerArchiveModel {
         pairing = nil
         do { try await use(person, token) } catch {
             // Nobody uses this access. In a task of its own: this one may have been cancelled.
-            await Task { try? await client.revokeSelf() }.value
-            throw error
+            if await Task(operation: { (try? await client.revokeSelf()) != nil }).value { throw error }
+            let before = error is CancellationError ? "" : Self.explain(error).description + " "
+            throw Problem(before + String(localized: "Der Server war nicht zu erreichen: Dort steht „\(deviceName)“ weiter bei den Geräten von „\(DisplayText.safe(person))“, bis es jemand auf der Seite sperrt. Benutzen kann den Zugang niemand mehr."))
         }
     }
 

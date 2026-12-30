@@ -3120,6 +3120,16 @@
         }
       }
     },
+    "Auf die Frage, ob MailKeeper das Archiv laden soll, kam zehn Minuten lang keine Antwort. Verbinde dich noch einmal, wenn du es laden willst.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There was no answer for ten minutes to the question whether MailKeeper should load the archive. Connect once more if you want to load it."
+          }
+        }
+      }
+    },
     "Auf Google-Anmeldung umstellen": {
       "localizations": {
         "en": {
@@ -4832,6 +4842,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The server fetches its accounts, then the new mails arrive here"
+          }
+        }
+      }
+    },
+    "Der Server war nicht zu erreichen: Dort steht „%@“ weiter bei den Geräten von „%@“, bis es jemand auf der Seite sperrt. Benutzen kann den Zugang niemand mehr.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server could not be reached: “%@” stays there among the devices of “%@” until someone revokes it on the page. Nobody can use the access any more."
           }
         }
       }
@@ -11054,16 +11074,6 @@
         }
       }
     },
-    "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten. Danach nennt MailKeeper die Person, deren Archiv es laden würde, und lädt erst, wenn du zustimmst.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To connect: Settings › Server › “Use the server’s archive”. MailKeeper shows a code. Approve the Mac only if the server’s page shows the same code. It is valid for five minutes. MailKeeper then names the person whose archive it would load, and loads it only once you agree."
-          }
-        }
-      }
-    },
     "server mailkeeperd eigener token adresse paperless anhänge konto person verbinden trennen ziti": {
       "localizations": {
         "en": {
@@ -11776,6 +11786,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connect and check"
+          }
+        }
+      }
+    },
+    "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten. Danach nennt MailKeeper die Person, deren Archiv es laden würde, und lädt erst, wenn du zustimmst.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To connect: Settings › Server › “Use the server’s archive”. MailKeeper shows a code. Approve the Mac only if the server’s page shows the same code. It is valid for five minutes. MailKeeper then names the person whose archive it would load, and loads it only once you agree."
           }
         }
       }

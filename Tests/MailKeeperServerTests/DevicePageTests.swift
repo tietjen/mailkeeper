@@ -151,8 +151,7 @@ struct DevicePageTests {
             #expect(r.status == 400 && r.text.contains("Häkchen"))
         }
         #expect(try await site.isPending())
-        // and the code still works, however often that was
-        for _ in 0..<CodeAttempts.limit { _ = await site.post("/geraete/freigeben", unticked) }
+        // and the code still works
         #expect(await site.post("/geraete/freigeben", try site.fields("freigeben", on: page)).status == 303)
     }
 

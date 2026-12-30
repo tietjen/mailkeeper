@@ -93,8 +93,6 @@ struct ServerArchiveSection: View {
             Button("Abbrechen") { archive.cancelConnecting() }
             Button("Archiv laden") { archive.loadApproved() }
         }
-        // The person is still in the browser.
-        .onAppear { NSApp.requestUserAttention(.informationalRequest) }
     }
 
     // MARK: Connected

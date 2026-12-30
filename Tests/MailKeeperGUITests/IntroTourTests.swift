@@ -3,11 +3,10 @@ import Testing
 
 @testable import MailKeeperGUI
 
-/// A defaults domain of its own, so a test never writes into the running user's.
+/// Settings of its own, so a test never writes into the running user's. By path: a named domain
+/// leaves a file in ~/Library/Preferences.
 private func freshDefaults(_ name: String) -> UserDefaults {
-    let suite = "de.paranoidsecurity.MailKeeper.tests.\(name)"
-    UserDefaults.standard.removePersistentDomain(forName: suite)
-    return UserDefaults(suiteName: suite)!
+    UserDefaults(suiteName: FileManager.default.temporaryDirectory.appending(path: "mailkeeper-tour-\(UUID().uuidString)/\(name)").path)!
 }
 
 /// The tour's state machine (8.5). Everything here is the logic the reviews found wrong: what

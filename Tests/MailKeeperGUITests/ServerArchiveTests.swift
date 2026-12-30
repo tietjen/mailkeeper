@@ -211,8 +211,40 @@ struct ServerArchiveTests {
         archive.loadApproved()  // too late: nothing happens
         #expect(isUntouched())
 
+        // the answer and the end at the same moment: the end counts
+        try await server.connect(app, as: "katja", loading: false)
+        archive.loadApproved()
+        archive.cancelConnecting()
+        await archive.connecting?.value
+        #expect(isUntouched())
+
         try await server.connect(app, as: "jan")
         #expect(archive.marker?.person == "jan" && archive.approvedBy == nil)
+    }
+
+    @Test func aQuestionNobodyAnswersEnds() async throws {
+        let server = try await Server(), world = try World()
+        defer { server.stop(); world.remove() }
+        var pace = World.quick
+        pace.answer = .milliseconds(300)
+        let app = world.app(pace: pace), archive = app.serverArchive
+        try await server.connect(app, as: "katja", loading: false)
+        try await until("the end of the question") { archive.connecting == nil }
+        #expect(archive.approvedBy == nil && archive.connectError?.contains("zehn Minuten") == true)
+        #expect(!archive.isConnected && world.secrets.all.isEmpty)
+        #expect(await server.devices.devices(person: nil).isEmpty)
+    }
+
+    @Test func anAccessThatCouldNotBeGivenBackIsSaid() async throws {
+        let server = try await Server(), world = try World()
+        defer { server.stop(); world.remove() }
+        let app = world.app(), archive = app.serverArchive
+        try await server.connect(app, as: "katja", loading: false)
+        server.answer(503)
+        archive.cancelConnecting()
+        await archive.connecting?.value
+        #expect(archive.connectError?.contains("Mac von Jan") == true && archive.connectError?.contains("katja") == true)
+        #expect(!archive.isConnected && world.secrets.all.isEmpty)
     }
 
     @Test func revokedStaysReadableAndConnectsAgain() async throws {
@@ -1023,8 +1055,8 @@ private final class Server: @unchecked Sendable {
         }
         #expect(archive.pairing?.url.host() == "mail.example.org")
         _ = try await devices.approve(code: try #require(code), person: person)
-        guard !again else { return await archive.connecting?.value ?? () }
         for _ in 0..<500 where archive.approvedBy == nil && archive.connecting != nil { try await Task.sleep(for: .milliseconds(5)) }
+        if again { try #require(archive.connecting == nil && archive.approvedBy == nil) }  // the copy says whose it is
         if archive.connecting != nil { #expect(archive.approvedBy == person && archive.pairing == nil) }
         guard loading else { return }
         archive.loadApproved()
