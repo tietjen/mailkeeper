@@ -68,8 +68,10 @@ private struct Site {
         let form = try #require(page.text.components(separatedBy: "<form ").first {
             $0.contains(#"action="/geraete/\#(action)""#)
         })
-        return form.matches(of: #/<input type="(hidden|checkbox)" name="([a-z]+)" value="([^"]*)"/#)
-            .filter { ticked || $0.1 == "hidden" }.map { (String($0.2), String($0.3)) }
+        let id = form.firstMatch(of: #/^id="([a-z]+)"/#).map { String($0.1) }
+        let boxes = page.text.matches(of: #/<input type="checkbox" form="([a-z]+)" name="([a-z]+)" value="([^"]*)"/#).filter { ticked && String($0.1) == id }
+        return form.matches(of: #/<input type="hidden" name="([a-z]+)" value="([^"]*)"/#).map { (String($0.1), String($0.2)) }
+            + boxes.map { (String($0.2), String($0.3)) }
     }
 
     func isPending(_ token: String = macToken) async throws -> Bool {
