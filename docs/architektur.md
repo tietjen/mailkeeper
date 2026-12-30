@@ -146,7 +146,8 @@ deshalb eine **vollständige Kopie** des Server-Archivs und zeigt sie wie jedes 
   kennzeichnet die Kopie und sperrt ihr Journal. Journal und Mails kommen unverändert vom Server, den
   Index baut der Mac daraus selbst. Lesen und Suchen gehen deshalb auch ohne Verbindung.
 - **Du gibst dein Gerät selbst frei.** Die App zeigt einen Code, du meldest dich auf der Seite des
-  Servers an und bestätigst ihn. Das Token gilt für dieses Gerät und deine Mails. Das
+  Servers an, hakst an, dass er auf deinem Gerät steht, und gibst es frei. Bevor die App etwas lädt, nennt
+  sie die Person, die freigegeben hat, und fragt nach. Das Token gilt für dieses Gerät und deine Mails. Das
   Verwaltungs-Token liest keine Mails und gibt keine Geräte frei. Die Seite hat einen eigenen Port, den nur
   der Anmelde-Proxy erreicht; am Port der Geräte gibt es sie nicht.
 - **Lücken stehen dabei.** Kann der Server eine Mail nicht liefern, steht in der Statuszeile „1 Mail fehlt“,

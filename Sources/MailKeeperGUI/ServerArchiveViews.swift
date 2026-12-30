@@ -33,6 +33,7 @@ struct ServerArchiveSection: View {
         Section("Archiv vom Server benutzen") {
             if archive.isConnected { connected } else { offer }
             if let pairing = archive.pairing { approval(pairing) }
+            if let person = archive.approvedBy { question(person) }
             if let problem = archive.connectError ?? error {
                 Text(DisplayText.safe(problem)).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
@@ -43,7 +44,7 @@ struct ServerArchiveSection: View {
 
     @ViewBuilder
     private var offer: some View {
-        if archive.pairing == nil {
+        if archive.pairing == nil, archive.approvedBy == nil {
             TextField("Adresse", text: $address, prompt: Text(verbatim: "http://server.example.ziti:8729"))
                 .disabled(archive.connecting != nil)
             HStack {
@@ -71,13 +72,26 @@ struct ServerArchiveSection: View {
         LabeledContent("Code") { Text(verbatim: pairing.code).font(.title2.monospaced().weight(.semibold)).textSelection(.enabled) }
         LabeledContent("Seite zum Freigeben") { Text(verbatim: "https://\(pairing.url.host() ?? "")").textSelection(.enabled) }
         HStack {
-            Text("Melde dich auf der Seite an, vergleiche den Code und gib diesen Mac frei. Der Code gilt fünf Minuten.")
+            Text("Melde dich auf der Seite an, vergleiche den Code und gib diesen Mac frei. Der Code gilt fünf Minuten. Danach fragt MailKeeper hier noch einmal nach.")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
             waiting
             Button("Im Browser freigeben") {
                 if ServerArchiveModel.isSafePage(pairing.url) { NSWorkspace.shared.open(pairing.url) }
             }
+        }
+    }
+
+    /// Before anything is loaded: whose archive it is.
+    @ViewBuilder
+    private func question(_ person: String) -> some View {
+        LabeledContent("Freigegeben von") { Text(DisplayText.safe(person)).font(.title2.weight(.semibold)).textSelection(.enabled) }
+        HStack {
+            Text("MailKeeper lädt das Archiv dieser Person auf diesen Mac. Ist es nicht deins, brich ab und melde dich auf der Seite mit deinem Konto an.")
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Abbrechen") { archive.cancelConnecting() }
+            Button("Archiv laden") { archive.loadApproved() }
         }
     }
 

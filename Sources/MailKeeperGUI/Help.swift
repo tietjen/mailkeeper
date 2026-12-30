@@ -43,7 +43,7 @@ enum HelpBook {
             id: "server-kopie", title: String(localized: "Archiv vom Server"), symbol: "externaldrive.connected.to.line.below",
             paragraphs: [
                 String(localized: "Mit deinem Server verbunden, zeigt MailKeeper genau ein Archiv: das des Servers, als vollständige Kopie auf diesem Mac. Lesen und Suchen gehen auch ohne Verbindung. Dein bisheriges Archiv bleibt, wie es ist."),
-                String(localized: "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten."),
+                String(localized: "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten. Danach nennt MailKeeper die Person, deren Archiv es laden würde, und lädt erst, wenn du zustimmst."),
                 String(localized: "Die Kopie lässt sich vorerst nur lesen. Löschen, Ablage, Art und Notizen sind deshalb ausgegraut."),
                 String(localized: "Die Statusleiste sagt, von wann die Kopie ist und ob Mails fehlen. Nach fehlenden fragt MailKeeper weiter."),
                 String(localized: "„Kopie prüfen“ liest jede Mail noch einmal und lädt beschädigte neu. „Kopie neu aufbauen“ baut nur Listen und Suche neu auf."),

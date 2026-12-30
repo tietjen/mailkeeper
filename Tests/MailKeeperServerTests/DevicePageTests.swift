@@ -63,12 +63,15 @@ private struct Site {
         return await pages.handle(HTTPRequest(method: method, path: path, headers: headers, body: body))
     }
 
-    /// The hidden fields of the page's own form, as a browser would send them.
-    func fields(_ action: String, on page: HTTPResponse) throws -> [(String, String)] {
+    /// The page's own form as a browser would send it: the hidden fields, and the checkbox once it is ticked.
+    func fields(_ action: String, on page: HTTPResponse, ticked: Bool = true) throws -> [(String, String)] {
         let form = try #require(page.text.components(separatedBy: "<form ").first {
             $0.contains(#"action="/geraete/\#(action)""#)
         })
-        return form.matches(of: #/name="([a-z]+)" value="([^"]*)"/#).map { (String($0.1), String($0.2)) }
+        let id = form.firstMatch(of: #/^id="([a-z]+)"/#).map { String($0.1) }
+        let boxes = page.text.matches(of: #/<input type="checkbox" form="([a-z]+)" name="([a-z]+)" value="([^"]*)"/#).filter { ticked && String($0.1) == id }
+        return form.matches(of: #/<input type="hidden" name="([a-z]+)" value="([^"]*)"/#).map { (String($0.1), String($0.2)) }
+            + boxes.map { (String($0.2), String($0.3)) }
     }
 
     func isPending(_ token: String = macToken) async throws -> Bool {
@@ -132,6 +135,26 @@ struct DevicePageTests {
         #expect(try await site.isPending("other"))
         // the code is used up
         #expect(await site.post("/geraete/freigeben", fields).status == 404)
+    }
+
+    /// Whoever only followed a link has no device in front of them that shows the code.
+    @Test func approvingNeedsTheTick() async throws {
+        let site = try Site()
+        let code = try await site.ask()
+        let page = await site.get("/geraete?code=\(code)")
+        #expect(page.text.contains("Der Code steht auf meinem Gerät"))
+        let box = try #require(page.text.firstMatch(of: #/<input type="checkbox"[^>]*>/#)).0
+        #expect(box.contains(" required") && !box.contains("checked"))
+        #expect(page.text.matches(of: #/type="checkbox"/#).count == 1)  // denying needs none
+        // the browser's own check is a courtesy only
+        let unticked = try site.fields("freigeben", on: page, ticked: false)
+        for fields in [unticked, unticked + [("seen", "")], unticked + [("seen", "no")]] {
+            let r = await site.post("/geraete/freigeben", fields)
+            #expect(r.status == 400 && r.text.contains("Häkchen"))
+        }
+        #expect(try await site.isPending())
+        // and the code still works
+        #expect(await site.post("/geraete/freigeben", try site.fields("freigeben", on: page)).status == 303)
     }
 
     @Test func aFormTokenOfOneUserDoesNotFitAnother() async throws {

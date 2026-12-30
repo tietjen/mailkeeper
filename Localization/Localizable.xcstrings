@@ -2930,6 +2930,16 @@
         }
       }
     },
+    "Archiv laden": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load archive"
+          }
+        }
+      }
+    },
     "Archiv nicht geöffnet": {
       "localizations": {
         "en": {
@@ -3106,6 +3116,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brand-new mail as well – Paperless and other programs may not have collected it yet."
+          }
+        }
+      }
+    },
+    "Auf die Frage, ob MailKeeper das Archiv laden soll, kam zehn Minuten lang keine Antwort. Verbinde dich noch einmal, wenn du es laden willst.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There was no answer for ten minutes to the question whether MailKeeper should load the archive. Connect once more if you want to load it."
           }
         }
       }
@@ -4822,6 +4842,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The server fetches its accounts, then the new mails arrive here"
+          }
+        }
+      }
+    },
+    "Der Server war nicht zu erreichen: Dort steht „%@“ weiter bei den Geräten von „%@“, bis es jemand auf der Seite sperrt. Benutzen kann den Zugang niemand mehr.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server could not be reached: “%@” stays there among the devices of “%@” until someone revokes it on the page. Nobody can use the access any more."
           }
         }
       }
@@ -6701,6 +6731,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Format"
+          }
+        }
+      }
+    },
+    "Freigegeben von": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved by"
           }
         }
       }
@@ -8882,6 +8922,16 @@
         }
       }
     },
+    "MailKeeper lädt das Archiv dieser Person auf diesen Mac. Ist es nicht deins, brich ab und melde dich auf der Seite mit deinem Konto an.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MailKeeper loads this person’s archive onto this Mac. If it is not yours, cancel and sign in on the page with your own account."
+          }
+        }
+      }
+    },
     "MailKeeper lädt die Mails aus dem Archiv wieder auf den Server – mit ihrem Status (gelesen, beantwortet, markiert), bei Gmail mit den Labels. Vorher sucht es jede im Zielordner: Was dort schon liegt, kommt nicht doppelt. Danach holt es sie zur Kontrolle zurück. Ordner legt MailKeeper nicht an.": {
       "localizations": {
         "en": {
@@ -9215,12 +9265,12 @@
         }
       }
     },
-    "Melde dich auf der Seite an, vergleiche den Code und gib diesen Mac frei. Der Code gilt fünf Minuten.": {
+    "Melde dich auf der Seite an, vergleiche den Code und gib diesen Mac frei. Der Code gilt fünf Minuten. Danach fragt MailKeeper hier noch einmal nach.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in on the page, compare the code and approve this Mac. The code is valid for five minutes."
+            "value": "Sign in on the page, compare the code and approve this Mac. The code is valid for five minutes. After that, MailKeeper asks you once more here."
           }
         }
       }
@@ -11740,12 +11790,12 @@
         }
       }
     },
-    "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten.": {
+    "Verbinden: Einstellungen › Server › „Archiv vom Server benutzen“. MailKeeper zeigt einen Code. Gib den Mac nur frei, wenn auf der Seite des Servers derselbe Code steht. Er gilt fünf Minuten. Danach nennt MailKeeper die Person, deren Archiv es laden würde, und lädt erst, wenn du zustimmst.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To connect: Settings › Server › “Use the server’s archive”. MailKeeper shows a code. Approve the Mac only if the server’s page shows the same code. It is valid for five minutes."
+            "value": "To connect: Settings › Server › “Use the server’s archive”. MailKeeper shows a code. Approve the Mac only if the server’s page shows the same code. It is valid for five minutes. MailKeeper then names the person whose archive it would load, and loads it only once you agree."
           }
         }
       }

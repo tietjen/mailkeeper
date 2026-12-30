@@ -189,6 +189,64 @@ struct ServerArchiveTests {
         await next.serverArchive.stop()
     }
 
+    /// In the browser someone else may be signed in: then their archive must not end up on this Mac.
+    @Test func nothingIsLoadedBeforeTheAnswer() async throws {
+        let server = try await Server(), world = try World()
+        defer { server.stop(); world.remove() }
+        let app = world.app(), archive = app.serverArchive, before = app.archiveRoot
+        func isUntouched() -> Bool {
+            !archive.isConnected && app.archiveRoot == before && world.secrets.all.isEmpty
+                && (try? FileManager.default.contentsOfDirectory(atPath: archive.folder.path))?.isEmpty ?? true
+        }
+        try await server.connect(app, as: "katja", loading: false)
+        try #require(archive.approvedBy == "katja" && archive.connecting != nil)
+        #expect(isUntouched())
+        #expect(await server.devices.devices(person: "katja").count == 1)
+
+        archive.cancelConnecting()
+        await archive.connecting?.value
+        #expect(archive.approvedBy == nil && archive.connectError == nil)
+        #expect(isUntouched())
+        #expect(await server.devices.devices(person: nil).isEmpty)  // the access is given back
+        archive.loadApproved()  // too late: nothing happens
+        #expect(isUntouched())
+
+        // the answer and the end at the same moment: the end counts
+        try await server.connect(app, as: "katja", loading: false)
+        archive.loadApproved()
+        archive.cancelConnecting()
+        await archive.connecting?.value
+        #expect(isUntouched())
+
+        try await server.connect(app, as: "jan")
+        #expect(archive.marker?.person == "jan" && archive.approvedBy == nil)
+    }
+
+    @Test func aQuestionNobodyAnswersEnds() async throws {
+        let server = try await Server(), world = try World()
+        defer { server.stop(); world.remove() }
+        var pace = World.quick
+        pace.answer = .milliseconds(300)
+        let app = world.app(pace: pace), archive = app.serverArchive
+        try await server.connect(app, as: "katja", loading: false)
+        try await until("the end of the question") { archive.connecting == nil }
+        #expect(archive.approvedBy == nil && archive.connectError?.contains("zehn Minuten") == true)
+        #expect(!archive.isConnected && world.secrets.all.isEmpty)
+        #expect(await server.devices.devices(person: nil).isEmpty)
+    }
+
+    @Test func anAccessThatCouldNotBeGivenBackIsSaid() async throws {
+        let server = try await Server(), world = try World()
+        defer { server.stop(); world.remove() }
+        let app = world.app(), archive = app.serverArchive
+        try await server.connect(app, as: "katja", loading: false)
+        server.answer(503)
+        archive.cancelConnecting()
+        await archive.connecting?.value
+        #expect(archive.connectError?.contains("Mac von Jan") == true && archive.connectError?.contains("katja") == true)
+        #expect(!archive.isConnected && world.secrets.all.isEmpty)
+    }
+
     @Test func revokedStaysReadableAndConnectsAgain() async throws {
         let server = try await Server()
         defer { server.stop() }
@@ -852,7 +910,8 @@ struct ServerArchiveTests {
 /// One Mac: a folder, settings and a keychain of its own.
 private struct World {
     let root = FileManager.default.temporaryDirectory.appending(path: "mailkeeper-app-\(UUID().uuidString)").resolvingSymlinksInPath()
-    let suite = "mailkeeper-test-\(UUID().uuidString)"
+    /// A path, not a name: a named domain leaves a file in ~/Library/Preferences even when it is removed.
+    var suite: String { root.appending(path: "settings").path }
     let secrets = Memory()
     var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
     static let quick = ServerArchiveModel.Pace(ask: .milliseconds(20), pass: .milliseconds(50), fetch: .milliseconds(20), fetchAtMost: .milliseconds(200))
@@ -883,7 +942,6 @@ private struct World {
     }
 
     func remove() {
-        UserDefaults(suiteName: suite)!.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
 }
@@ -985,8 +1043,9 @@ private final class Server: @unchecked Sendable {
         for device in await devices.devices(person: "jan") { _ = try await devices.revoke(id: device.id, person: "jan") }
     }
 
-    /// Types the address, and approves the code as `person` would on the page. Returns when it is through.
-    @MainActor func connect(_ app: AppModel, as person: String, again: Bool = false) async throws {
+    /// Types the address, and approves the code as `person` would on the page. Returns when it is through,
+    /// or without `loading` when the app asks whose archive it is.
+    @MainActor func connect(_ app: AppModel, as person: String, again: Bool = false, loading: Bool = true) async throws {
         let archive = app.serverArchive
         if again { archive.connectAgain() } else { archive.connect(" http://127.0.0.1:\(port)/ ") }
         var code: String?
@@ -996,6 +1055,11 @@ private final class Server: @unchecked Sendable {
         }
         #expect(archive.pairing?.url.host() == "mail.example.org")
         _ = try await devices.approve(code: try #require(code), person: person)
+        for _ in 0..<500 where archive.approvedBy == nil && archive.connecting != nil { try await Task.sleep(for: .milliseconds(5)) }
+        if again { try #require(archive.connecting == nil && archive.approvedBy == nil) }  // the copy says whose it is
+        if archive.connecting != nil { #expect(archive.approvedBy == person && archive.pairing == nil) }
+        guard loading else { return }
+        archive.loadApproved()
         await archive.connecting?.value
     }
 }

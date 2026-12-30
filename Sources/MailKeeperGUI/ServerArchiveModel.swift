@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MailKeeperKit
 import MailKeeperServer
 import Observation
@@ -34,6 +34,8 @@ final class ServerArchiveModel {
 
     struct Pace: Sendable {
         var ask: Duration = .seconds(3)
+        /// How long the question whose archive it is stays open.
+        var answer: Duration = .seconds(600)
         var pass: Duration = .seconds(60)
         var fetch: Duration = .seconds(5)
         var fetchAtMost: Duration = .seconds(120)
@@ -84,6 +86,9 @@ final class ServerArchiveModel {
 
     /// The code to be approved.
     private(set) var pairing: ArchiveClient.Pairing?
+    /// Who approved this Mac, while the app asks whether to load that person's archive.
+    private(set) var approvedBy: String?
+    private var agreement: AsyncStream<Void>.Continuation?
     private(set) var connecting: Task<Void, Never>?
     private(set) var connectError: String?
     private(set) var isLeaving = false
@@ -526,7 +531,10 @@ final class ServerArchiveModel {
     func connect(_ address: String) {
         begin { model in
             let base = try ServerModel.address(address, example: "http://server.example.ziti:8729")
-            try await model.pair(base) { person, token in try await model.makeCopy(of: base, person: person, token: token) }
+            try await model.pair(base) { person, token in
+                try await model.agree(to: person)
+                try await model.makeCopy(of: base, person: person, token: token)
+            }
         }
     }
 
@@ -548,6 +556,23 @@ final class ServerArchiveModel {
 
     func cancelConnecting() { connecting?.cancel() }
 
+    /// The answer to `approvedBy`. The other one is `cancelConnecting()`, which gives the access back.
+    func loadApproved() { agreement?.yield() }
+
+    /// In the browser someone else may be signed in, and the app learns only now who it was: nothing is
+    /// written to this Mac before the person here has seen the name.
+    private func agree(to person: String) async throws {
+        let (answers, agreement) = AsyncStream.makeStream(of: Void.self)
+        (approvedBy, self.agreement) = (person, agreement)
+        // Not for ever: until the answer this Mac holds an access to what may be someone else's mails.
+        let end = Task { try await Task.sleep(for: pace.answer); agreement.finish() }
+        defer { end.cancel(); (approvedBy, self.agreement) = (nil, nil) }
+        NSApp?.requestUserAttention(.informationalRequest)  // the person is still in the browser
+        for await _ in answers { return try Task.checkCancellation() }
+        try Task.checkCancellation()
+        throw Problem(String(localized: "Auf die Frage, ob MailKeeper das Archiv laden soll, kam zehn Minuten lang keine Antwort. Verbinde dich noch einmal, wenn du es laden willst."))
+    }
+
     private func begin(_ work: @escaping @MainActor (ServerArchiveModel) async throws -> Void) {
         guard isAvailable, connecting == nil, !isLeaving else { return }
         connectError = nil
@@ -565,8 +590,9 @@ final class ServerArchiveModel {
         pairing = nil
         do { try await use(person, token) } catch {
             // Nobody uses this access. In a task of its own: this one may have been cancelled.
-            await Task { try? await client.revokeSelf() }.value
-            throw error
+            if await Task(operation: { (try? await client.revokeSelf()) != nil }).value { throw error }
+            let before = error is CancellationError ? "" : Self.explain(error).description + " "
+            throw Problem(before + String(localized: "Der Server war nicht zu erreichen: Dort steht „\(deviceName)“ weiter bei den Geräten von „\(DisplayText.safe(person))“, bis es jemand auf der Seite sperrt. Benutzen kann den Zugang niemand mehr."))
         }
     }
 
